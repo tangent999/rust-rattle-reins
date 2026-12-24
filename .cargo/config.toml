@@ -1,3 +1,4 @@
 [alias]
-# Cross-platform supervisor command (Windows / macOS / Linux, x86-64 / ARM64)
-reins = "run --package xtask --quiet --"
+# Local workspace alias so developers inside this repo always run the local
+# `cargo-reins` crate directly without needing to reinstall.
+reins = "run --package cargo-reins --quiet --"

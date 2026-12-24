@@ -9,7 +9,7 @@ Before writing or editing Rust code in `crates/`, read:
 
 ## Non-Negotiable Rules
 
-1. **Never weaken the reins.** Do NOT edit `Cargo.toml` `[workspace.lints]`, `crates/reins-contracts/`, `xtask/`, or any protected spec file (`**/spec_*.rs`) unless the human user explicitly asks you to.
+1. **Never weaken the reins.** Do NOT edit `Cargo.toml` `[workspace.lints]`, `crates/reins-contracts/`, `crates/cargo-reins/`, or any protected spec file (`**/spec_*.rs`) unless the human user explicitly asks you to.
 2. **Never silence errors.** Do NOT add `#[allow(...)]`, `#![allow(...)]`, `#[ignore]`, `unsafe`, `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, `unimplemented!()`, or `dbg!()` in `crates/`.
 3. **Keep code cross-platform.** All code in `crates/` and `xtask/` must compile and pass on Windows, macOS, and Linux across both x86-64 and ARM64 (`aarch64`). Never rely on OS-specific shell scripts or x86-only assumptions unless explicitly gated behind portable fallbacks.
 4. **Always run the supervisor gate before finishing:**

@@ -1,0 +1,18 @@
+[package]
+name = "cargo-reins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Cross-platform compile-time AI governance supervisor (`cargo reins init` / `verify` / `audit`) inspired by anthropics/rattle."
+keywords = ["cargo", "clippy", "verification", "ai", "contracts"]
+categories = ["development-tools::cargo-plugins", "development-tools::testing"]
+
+[[bin]]
+name = "cargo-reins"
+path = "src/main.rs"
+
+[lints]
+workspace = true

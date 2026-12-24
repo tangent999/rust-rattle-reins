@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/cargo-reins",
     "crates/reins-contracts",
     "crates/reins-demo",
     "tests/metrics",
     "tests/regression",
-    "xtask",
 ]
 
 [workspace.package]

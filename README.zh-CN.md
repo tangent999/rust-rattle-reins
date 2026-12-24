@@ -16,7 +16,7 @@
 
 1. **AI 无法钻空子的硬监管（红队实测拦截率 `10/10 = 100%`，误报率 `0%`）**
    - 在 [`Cargo.toml`](Cargo.toml) 中全部采用不可覆盖的 **`forbid`**（而非 `deny`），AI 就算想写 `#[allow(...)]` 也会直接编译失败。
-   - 配合零依赖纯 Rust 监工 [`xtask/src/main.rs`](xtask/src/main.rs)（命令 `cargo reins`），自动拦截 `#[ignore]`、`todo!()` 以及未经授权偷改 `Cargo.toml` 或规范文件 `spec_*.rs` 的行为。
+   - 提供可全局安装的零依赖 Cargo 子命令 [`crates/cargo-reins`](crates/cargo-reins/src/main.rs)（命令 `cargo reins`），自动拦截 `#[ignore]`、`todo!()` 以及未经授权偷改 `Cargo.toml` 或规范文件 `spec_*.rs` 的行为。
 2. **安全约束下依然保持 GB/s 级高性能，且契约宏 Release 零开销**
    - 禁止 C 风格裸下标 `arr[i]` 后，AI 被倒逼改用对 LLVM 极度友好的切片分块与批量原语（`chunks_exact`、`split_at_checked`、`extend_from_within`、`resize`），自动消除边界检查，在 **100% Safe Rust** 下依然跑出数 GB/s 吞吐。
    - 通过不变量 Newtype（[`NonEmptySlice`、`BoundedUsize`](crates/reins-contracts/src/lib.rs)）和零大小 Typestate（[`FrameBuilder<Open>` → `FrameBuilder<Sealed>`](crates/reins-demo/src/typestate.rs)），把运行期防御判断前移到编译期。
@@ -37,7 +37,7 @@
 | **构建与生态** | Bazel 独立工具链（无 Cargo / `crates.io`） | **标准 Cargo**（自由引入任意 `crates.io` 三方库） |
 | **第三方库验证负担** | 需 FFI 公理声明或重写 | **零负担**——规则仅监管你自己的工作区代码 |
 | **编译期防呆门禁** | 对 `+`、`[i]`、`as`、`unsafe` 生成证明义务 | 不可覆盖的 **`forbid`** 死锁（[`Cargo.toml`](Cargo.toml)）+ Typestate + 不变量 Newtype |
-| **防 AI 偷懒作弊** | AnTT 内核拒绝漏洞与非法公理 | [`cargo reins`](xtask/src/main.rs) 拦截 `#[allow]`、`#[ignore]`、`todo!` 及偷改规范 |
+| **防 AI 偷懒作弊** | AnTT 内核拒绝漏洞与非法公理 | [`cargo reins`](crates/cargo-reins/src/main.rs) 拦截 `#[allow]`、`#[ignore]`、`todo!` 及偷改规范 |
 | **高性能 + 正确性** | 参考实现 + 已验证高速/SIMD 实现 | **Plain Oracle + Fast 双实现**差分对拍 + 启发式/校验器解耦 + 可选 **Miri / Kani** |
 
 ---
@@ -63,6 +63,7 @@
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Ubuntu / macOS / Windows 交叉 CI 流水线 |
 | [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) | 给 AI 编程工具的顶层硬约束说明 |
 | [`skills/rust-rattle-reins/SKILL.md`](skills/rust-rattle-reins/SKILL.md) | 标准 Agent Skill（含 [`workflow.md`](skills/rust-rattle-reins/references/workflow.md) 优化流程与 [`lint-cheatsheet.md`](skills/rust-rattle-reins/references/lint-cheatsheet.md) 修复速查表） |
+| [`crates/cargo-reins/src/main.rs`](crates/cargo-reins/src/main.rs) | 可独立发布的零依赖跨平台 Cargo 子命令（`cargo install cargo-reins`，支持 `init` / `verify` / `audit`） |
 | [`crates/reins-contracts/src/lib.rs`](crates/reins-contracts/src/lib.rs) | 零依赖 `#![no_std]` 契约宏（`requires!`、`ensures!`、`invariant!`、`compile_assert!`）与不变量 Newtype（`NonEmptySlice`、`BoundedUsize`） |
 | [`crates/reins-demo/src/spec_oracle.rs`](crates/reins-demo/src/spec_oracle.rs) | **内置示范（受保护）**：本项目自研的极简类 LZ 参考解码器（"Plain Oracle" 标准答案裁判） |
 | [`crates/reins-demo/src/fast_codec.rs`](crates/reins-demo/src/fast_codec.rs) | **内置示范**：同一格式的高性能 Safe Rust 编解码器（演示“启发式搜索 vs 窄校验器”解耦与零裸索引热循环） |
@@ -72,7 +73,6 @@
 | [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | 10 项红队 AI 作弊实时注入拦截评测 |
 | [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs) | Release 真实吞吐量（MB/s）与契约零开销评测 |
 | [`tests/regression/tests/release_regression.rs`](tests/regression/tests/release_regression.rs) | 发版回归测试套件（黄金字节流格式兼容性与端到端烟雾测试） |
-| [`xtask/src/main.rs`](xtask/src/main.rs) | 零依赖跨平台纯 Rust 监工命令行（`cargo reins`） |
 | [`NOTICE`](NOTICE) | 上游 `anthropics/rattle` 来源声明与 Apache-2.0 致谢 |
 
 ---
@@ -80,6 +80,24 @@
 ## 快速上手
 
 环境要求：Rust **1.85+**（默认 `rustup` 安装自带 `clippy` 与 `rustfmt`）。
+
+### 方式 1：在任意现有 Rust 项目中一键接入（`cargo install cargo-reins`）
+
+```sh
+# 从 crates.io 安装（发布后）
+cargo install cargo-reins
+
+# 或立刻直接从 GitHub 安装
+cargo install --git https://github.com/tangent999/rust-rattle-reins cargo-reins
+
+# 进入你自己的任意 Rust 项目（单 Crate 或 Workspace 均自动识别）：
+cd your-rust-project
+cargo reins init          # 自动注入 forbid 规则、.reins.toml、AGENTS.md、CLAUDE.md 与全套 AI Skill
+git add -A && git commit -m "chore: initialize rust-rattle-reins"
+cargo reins verify        # 运行 5 道 AI 监管验证门禁
+```
+
+### 方式 2：在本仓库中直接体验 Demo 与硬指标
 
 ```sh
 # 1. 运行完整 AI 监管验证流水线（Windows / macOS / Linux 通用）

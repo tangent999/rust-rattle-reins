@@ -1,0 +1,14 @@
+[package]
+name = "reins-metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Zero-token, reproducible quantitative benchmarks for rust-rattle-reins (Red-Team AI Bypass Catch Rate + Release Throughput & Zero-Overhead Proof)."
+
+[dependencies]
+reins-contracts = { path = "../../crates/reins-contracts" }
+reins-demo = { path = "../../crates/reins-demo" }
+
+[lints]
+workspace = true

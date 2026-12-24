@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-reins"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "serde_json",
@@ -127,18 +127,18 @@ dependencies = [
 
 [[package]]
 name = "reins-contracts"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "reins-demo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reins-contracts",
 ]
 
 [[package]]
 name = "reins-metrics"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reins-contracts",
  "reins-demo",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "reins-regression"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reins-contracts",
  "reins-demo",

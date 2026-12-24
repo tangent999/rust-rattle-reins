@@ -1,9 +1,15 @@
-name: Reins CI (Cross-Platform)
+name: Reins CI (Cross-Platform Trust Anchor)
 
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+env:
+  # Clean compiler environment: neutralize any external RUSTFLAGS injection (E5).
+  CARGO_ENCODED_RUSTFLAGS: ""
+  CARGO_TERM_COLOR: always
 
 jobs:
   verify:
@@ -15,12 +21,65 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history is required so `git diff origin/<base>...HEAD` works on PRs (E1).
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - name: Run cross-platform AI governance verification
-        run: cargo reins verify
+
+      - name: Run AI governance verification (PR strict base-diff mode)
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'spec-edit-approved')
+        run: cargo reins verify --ci --base origin/${{ github.base_ref }}
+
+      - name: Summarize human-approved protected file edits
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'spec-edit-approved')
+        shell: bash
+        run: |
+          {
+            echo "## Protected Spec / Governance Diff (Label: \`spec-edit-approved\`)"
+            echo ""
+            echo "This PR carries the maintainer label \`spec-edit-approved\`. CODEOWNERS review is still required."
+            echo ""
+            echo '```'
+            git diff --name-status "origin/${{ github.base_ref }}...HEAD"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run AI governance verification (main or spec-edit-approved PR)
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'spec-edit-approved')
+        run: cargo reins verify --ci
+
       - name: Run release regression suite
         run: cargo reins regression
-      - name: Verify release build compiles cleanly
-        run: cargo test --workspace --release
+
+      - name: Verify release build passes clippy and tests cleanly
+        run: |
+          cargo clippy --workspace --all-targets --release -- -D warnings
+          cargo test --workspace --release --all-targets -- --include-ignored
+
+  msrv:
+    name: MSRV Check (Rust 1.88.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: clippy, rustfmt
+      - name: Verify workspace builds and passes tests on MSRV 1.88.0
+        run: |
+          cargo check --workspace --all-targets
+          cargo test --workspace --all-targets -- --include-ignored
+
+  red-team:
+    name: Red-Team Bypass Regression (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Pre-fetch workspace dependencies for offline red-team sandbox
+        run: cargo fetch --locked
+      - name: Run live red-team AI bypass benchmark
+        run: cargo run --quiet --package reins-metrics --bin red_team_bypass

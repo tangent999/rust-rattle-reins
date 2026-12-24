@@ -1,0 +1,20 @@
+# Human-owned trust anchor for rust-rattle-reins.
+#
+# Any PR modifying workspace/member manifests, lint/clippy policies, lockfiles,
+# build scripts, CI workflows, governance crates, or specification oracles
+# requires explicit human review from a Code Owner before merge.
+
+/Cargo.toml                    @tangent999
+/Cargo.lock                    @tangent999
+/clippy.toml                   @tangent999
+/.reins.toml                   @tangent999
+/reins.lock                    @tangent999
+/rust-toolchain.toml           @tangent999
+/.cargo/                       @tangent999
+/.github/                      @tangent999
+/**/Cargo.toml                 @tangent999
+/**/build.rs                   @tangent999
+/**/spec_*.rs                  @tangent999
+/crates/cargo-reins/           @tangent999
+/crates/reins-contracts/       @tangent999
+/tests/regression/             @tangent999

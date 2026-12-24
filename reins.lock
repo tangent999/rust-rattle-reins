@@ -1,0 +1,52 @@
+# Managed by `cargo reins lock`. Protected by `.github/CODEOWNERS`.
+# AI agents MUST NOT modify this file without explicit human authorization.
+version = 1
+
+[files]
+".cargo/config.toml" = "sha256:a3ab6293ddd0d7cc8edcc5004bf2727cfd00fc7eca51ae82d603a6ca8df7ed97"
+".github/CODEOWNERS" = "sha256:b33655d8d25410135cc21c35026b2071ccfc5777923cb3fa71da721f23b9cdad"
+".github/workflows/ci.yml" = "sha256:36bb63fab059a37ca99f94ec9d36abd2e05b5f4f3bce44bcc9fb95ffc036af34"
+"Cargo.toml" = "sha256:7081c0e70efc57effde6849df0e4c26be6aef71b613d6f38ff253b98dbfeadd0"
+"clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
+"crates/cargo-reins/Cargo.toml" = "sha256:c5ce215fd7f0cc10bff2adf05f675cae20b2440e6cfa6b1ccb3d936ed2ca4f98"
+"crates/cargo-reins/README.md" = "sha256:7e6a23bab439a689cfec769533c5fdf77208e30311f9136f82560b95fd8208b6"
+"crates/cargo-reins/src/audit.rs" = "sha256:e49272151aa1e7763a71f99bc34476e280f6ea436121e75e28680050d0c15755"
+"crates/cargo-reins/src/config.rs" = "sha256:653c66890aeaff549e7cfe7ba5923f57852790bbfde9212d90159f8bc556e34c"
+"crates/cargo-reins/src/lock.rs" = "sha256:44f79dd22420631109196b4b56decc02a7481e4b464142edeb705f3f6be0ec44"
+"crates/cargo-reins/src/main.rs" = "sha256:c416913c59bfbf30eb67dccc37f85d25d639453fc6ca250b5123869b61ebc297"
+"crates/cargo-reins/src/manifest.rs" = "sha256:7e990da071382324c5e1b70f07be01f39be04255b2950485587a03a0b2c18d3f"
+"crates/cargo-reins/templates/AGENTS.md" = "sha256:30a08e33ec9f82da7ed4833181e9c337597d0513eb53651cbf80093392392f6b"
+"crates/cargo-reins/templates/CLAUDE.md" = "sha256:336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"
+"crates/cargo-reins/templates/SKILL.md" = "sha256:839bc6774f02d873a9d8c100726d0d27210d22cdd5c0d70ad63e5891aaa9d827"
+"crates/cargo-reins/templates/clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
+"crates/cargo-reins/templates/lint-cheatsheet.md" = "sha256:349b27c4b84ee3ac42503e5be1ced1203834eafbd481c3c267b246ad7d36d3e0"
+"crates/cargo-reins/templates/lints_package.toml" = "sha256:25d527210fa70b4e7ff6b1346c44b6cad4ca20a39e74e2d1081c26a0dc8f7577"
+"crates/cargo-reins/templates/lints_workspace.toml" = "sha256:729d4f4f0406904fb58419c2602154e11ce02d2d936ea7fc3b61ce9dc3194437"
+"crates/cargo-reins/templates/workflow.md" = "sha256:7fce7807331cf9ef8aafd4b1fd61973a2d3488a457bcb7236e67a2f758668b5c"
+"crates/reins-contracts/Cargo.toml" = "sha256:7ce5a3ab58fb4d0df01bdaa82becfd5cb0063a7dc81383d8ce9b435c829d0273"
+"crates/reins-contracts/README.md" = "sha256:f6c8025b24c678889365584d372e60afde8f43a1e302d2e1a1a676f679ff4383"
+"crates/reins-contracts/src/lib.rs" = "sha256:7d0b025365035516d1abb0a35ab8fb2858f731c72edc0dbe121ff4bf96f4c185"
+"crates/reins-demo/Cargo.toml" = "sha256:3450756deac0a7c07507f5ec143298d94bf352f029cc018d0f2b56e8845f568d"
+"crates/reins-demo/src/spec_oracle.rs" = "sha256:274954639026e24bb9cab3ab5d151ba7d48e188cf0a747d827e3e7a01c3cea03"
+"crates/reins-demo/tests/spec_equivalence.rs" = "sha256:cedb51cb439f8a1a92da7f899ba4259f8604e34acec75a30118d8336d45281c3"
+"tests/metrics/Cargo.toml" = "sha256:e3b22534bdef08704ee6721ed481ce8b2b7d94e8d7327c3b267f6e6b89294f1c"
+"tests/regression/Cargo.toml" = "sha256:d6de5ff3e69cd88680ac3f6af32cdd7e7914dab9b0e7ed2be2d5bcf1fb7ba968"
+"tests/regression/tests/release_regression.rs" = "sha256:688c20833b3963835c4cde91dbf0a1529792edda421ac1d138a85d18fd9eaa2f"
+
+[tests]
+count = 13
+names = [
+    "cargo-reins::audit::tests::catches_e2_cfg_attr_ignore_and_dead_cfg_and_expect",
+    "cargo-reins::audit::tests::ignores_block_comments_raw_strings_and_valid_cfgs",
+    "cargo-reins::config::tests::fail_closed_on_malformed_or_unknown_reins_toml",
+    "cargo-reins::lock::tests::normalized_sha256_matches_across_crlf_and_lf",
+    "cargo-reins::manifest::tests::detects_cap_lints_in_parent_cargo_config",
+    "cargo-reins::manifest::tests::detects_member_manifest_detachment",
+    "reins-demo::decode_error_variants_are_exact",
+    "reins-demo::differential_fuzz_round_trip_and_decoder_equivalence",
+    "reins-demo::round_trip_edge_cases",
+    "reins-demo::typestate_frame_protocol_works",
+    "reins-regression::golden_wire_format_compatibility",
+    "reins-regression::release_smoke_codec_and_frame_pipeline",
+    "reins-regression::skills_and_templates_stay_in_sync",
+]

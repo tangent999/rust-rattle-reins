@@ -23,8 +23,8 @@ pub fn first_plus_one(slice: NonEmptySlice<'_, u8>) -> u8 {
 ```
 
 - **Debug / Test builds**: `requires!`, `ensures!`, `invariant!` check with `debug_assert!`.
-- **Kani builds (`#[cfg(kani)]`)**: automatically lower to `kani::assume` and `kani::assert`.
-- **Release builds**: compile away to zero runtime overhead.
+- **Release builds**: compile away cleanly to zero runtime overhead (including under `let_underscore_untyped = "forbid"`).
+- **Kani builds (`#[cfg(kani)]`)**: currently lower to body-level `kani::assume` / `kani::assert`. *(Known limitation: body-level `kani::assume` does not check preconditions at call sites; Phase 2 will migrate to Kani's native `#[kani::requires]` / `#[kani::proof_for_contract]` function contracts.)*
 
 ## License
 

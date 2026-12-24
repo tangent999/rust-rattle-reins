@@ -1,0 +1,14 @@
+# Protected Clippy configuration for rust-rattle-reins.
+# Protected against silent AI tampering by `reins.lock` and `.github/CODEOWNERS`.
+
+# Tests should fail loudly on unexpected None/Err/panics instead of silently
+# skipping assertions inside `if let Some(...)`.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Block process-terminating functions not covered by a dedicated Clippy lint.
+disallowed-methods = [
+    { path = "std::process::abort", reason = "Do not abort the process; return a typed error instead." },
+]

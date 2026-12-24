@@ -16,7 +16,10 @@
 
 /// Declares a function precondition (`requires`).
 ///
-/// - Under `#[cfg(kani)]`: becomes `kani::assume(cond)` (caller assumption).
+/// - Under `#[cfg(kani)]`: becomes `kani::assume(cond)` inside the callee body.
+///   **Limitation (addressed in Phase 2):** body-level `kani::assume` does not
+///   assert preconditions at call sites and can mask caller bugs; Phase 2 will
+///   migrate to Kani's native `#[kani::requires]` function contracts.
 /// - Under `#[cfg(debug_assertions)]`: checked with `debug_assert!`.
 /// - In release builds (without Kani): compiles away to zero instructions.
 #[macro_export]
@@ -32,7 +35,9 @@ macro_rules! requires {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            let _ = || -> bool { $cond };
+            #[inline(always)]
+            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+            __reins_typecheck_cond(|| $cond);
         }
     }};
     ($cond:expr, $($msg:tt)+) => {{
@@ -46,7 +51,9 @@ macro_rules! requires {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            let _ = || -> bool { $cond };
+            #[inline(always)]
+            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+            __reins_typecheck_cond(|| $cond);
         }
     }};
 }
@@ -69,7 +76,9 @@ macro_rules! ensures {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            let _ = || -> bool { $cond };
+            #[inline(always)]
+            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+            __reins_typecheck_cond(|| $cond);
         }
     }};
     ($cond:expr, $($msg:tt)+) => {{
@@ -83,7 +92,9 @@ macro_rules! ensures {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            let _ = || -> bool { $cond };
+            #[inline(always)]
+            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+            __reins_typecheck_cond(|| $cond);
         }
     }};
 }
@@ -105,7 +116,9 @@ macro_rules! invariant {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            let _ = || -> bool { $cond };
+            #[inline(always)]
+            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+            __reins_typecheck_cond(|| $cond);
         }
     }};
     ($cond:expr, $($msg:tt)+) => {{
@@ -119,7 +132,9 @@ macro_rules! invariant {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            let _ = || -> bool { $cond };
+            #[inline(always)]
+            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+            __reins_typecheck_cond(|| $cond);
         }
     }};
 }

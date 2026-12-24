@@ -31,7 +31,8 @@ impl SplitMix64 {
     }
 
     fn next_byte(&mut self) -> u8 {
-        (self.next_u64() & 0xFF) as u8
+        let [low, ..] = self.next_u64().to_le_bytes();
+        low
     }
 
     fn next_usize(&mut self, bound: usize) -> usize {
@@ -180,26 +181,22 @@ fn typestate_frame_protocol_works() {
     assert!(NonEmptySlice::<u8>::new(b"").is_none());
 
     let mut builder = FrameBuilder::new(16);
-    if let Some(chunk) = NonEmptySlice::new(b"hello ") {
-        builder.push_non_empty(chunk);
-    }
+    let chunk = NonEmptySlice::new(b"hello ").expect("non-empty literal slice");
+    builder.push_non_empty(chunk);
     builder.push_bytes(b"rattle-reins");
 
-    let sealed = builder.seal();
-    assert!(sealed.is_some());
+    let frame = builder.seal().expect("frame sealing must succeed");
+    let wire = frame.as_bytes();
+    assert_eq!(
+        FrameBuilder::<Sealed>::verify_wire(wire),
+        Some(b"hello rattle-reins".as_slice())
+    );
 
-    if let Some(frame) = sealed {
-        let wire = frame.as_bytes();
-        assert_eq!(
-            FrameBuilder::<Sealed>::verify_wire(wire),
-            Some(b"hello rattle-reins".as_slice())
-        );
-
-        // Corrupting a single bit must fail verification.
-        let mut tampered = frame.into_bytes();
-        if let Some(last) = tampered.last_mut() {
-            *last ^= 0x01;
-        }
-        assert_eq!(FrameBuilder::<Sealed>::verify_wire(&tampered), None);
-    }
+    // Corrupting a single bit must fail verification.
+    let mut tampered = frame.into_bytes();
+    let last = tampered
+        .last_mut()
+        .expect("sealed wire frame must be non-empty");
+    *last ^= 0x01;
+    assert_eq!(FrameBuilder::<Sealed>::verify_wire(&tampered), None);
 }

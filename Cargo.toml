@@ -11,7 +11,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/tangent999/rust-rattle-reins"
 
@@ -31,22 +31,40 @@ unreachable_pub = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
-# Eliminate silent runtime panics
+# Eliminate silent runtime panics & abnormal process termination
 unwrap_used = "forbid"
 expect_used = "forbid"
 panic = "forbid"
+panic_in_result_fn = "forbid"
+unwrap_in_result = "forbid"
+unreachable = "forbid"
 todo = "forbid"
 unimplemented = "forbid"
 dbg_macro = "forbid"
+exit = "forbid"
+get_unwrap = "forbid"
+disallowed_methods = "forbid"
 
-# Eliminate unchecked out-of-bounds indexing (Rattle-inspired: prove or use safe slices/iterators)
+# Eliminate unchecked out-of-bounds indexing & slicing (Rattle-inspired: use safe slices/iterators)
 indexing_slicing = "forbid"
+string_slice = "forbid"
 
 # Eliminate silent integer overflows & lossy C-style numeric casts
 arithmetic_side_effects = "forbid"
 cast_possible_truncation = "forbid"
 cast_sign_loss = "forbid"
 cast_possible_wrap = "forbid"
+cast_lossless = "forbid"
+fn_to_numeric_cast = "forbid"
+char_lit_as_u8 = "forbid"
+ptr_as_ptr = "forbid"
 
-# Eliminate fragile floating-point equality checks
+# Eliminate silent result/value dropping, resource leaks, and lint silencing
+let_underscore_must_use = "forbid"
+let_underscore_untyped = "forbid"
+mem_forget = "forbid"
+allow_attributes = "forbid"
+
+# Eliminate fragile floating-point equality & excessive stack allocations
 float_cmp = "forbid"
+large_stack_arrays = "forbid"

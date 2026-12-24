@@ -1,0 +1,445 @@
+//! Workspace discovery (via `cargo metadata`) and strict fail-closed `.reins.toml` loading.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value as JsonValue;
+use toml::Value as TomlValue;
+
+use crate::lock::LOCK_FILE_NAME;
+
+/// A single Cargo workspace member discovered via `cargo metadata`.
+#[derive(Debug, Clone)]
+pub(crate) struct MemberInfo {
+    pub(crate) name: String,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) rel_manifest_path: String,
+    pub(crate) src_dirs: Vec<String>,
+    pub(crate) extra_rs_files: Vec<String>,
+}
+
+/// Discovered Cargo workspace / single-crate layout.
+#[derive(Debug, Clone)]
+pub(crate) struct WorkspaceInfo {
+    pub(crate) root: PathBuf,
+    pub(crate) is_workspace: bool,
+    pub(crate) members: Vec<MemberInfo>,
+}
+
+/// Strict governance configuration loaded from `.reins.toml` (merged with
+/// mandatory built-in protections that cannot be silently dropped).
+#[derive(Debug, Clone)]
+pub(crate) struct ReinsConfig {
+    pub(crate) scan_dirs: Vec<String>,
+    pub(crate) extra_rs_files: Vec<String>,
+    pub(crate) protected_paths: Vec<String>,
+    pub(crate) protected_file_prefix: String,
+    pub(crate) base_branch: Option<String>,
+}
+
+/// Builds a `cargo` `Command` with all `RUSTFLAGS` injection vectors neutralized.
+///
+/// Setting `CARGO_ENCODED_RUSTFLAGS=""` takes highest precedence in Cargo over
+/// `RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_*_RUSTFLAGS`, and any
+/// `.cargo/config.toml` `[build]` / `[target.*]` `rustflags` settings (E5).
+pub(crate) fn cargo_command(root: &Path) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(root)
+        .env("CARGO_ENCODED_RUSTFLAGS", "")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_BUILD_RUSTFLAGS");
+
+    for (key, _) in env::vars() {
+        if key.starts_with("CARGO_TARGET_") && key.ends_with("_RUSTFLAGS") {
+            cmd.env_remove(&key);
+        }
+    }
+    cmd
+}
+
+/// Normalizes a path relative to `root` using `/` separators.
+pub(crate) fn normalize_rel_path(root: &Path, path: &Path) -> Option<String> {
+    let rel = if let Ok(r) = path.strip_prefix(root) {
+        r.to_path_buf()
+    } else {
+        let canon_root = fs::canonicalize(root).ok()?;
+        let canon_path = fs::canonicalize(path).ok()?;
+        canon_path.strip_prefix(&canon_root).ok()?.to_path_buf()
+    };
+
+    let s = rel.to_string_lossy().replace('\\', "/");
+    let trimmed = s.strip_prefix("./").unwrap_or(&s);
+    Some(String::from(trimmed))
+}
+
+/// Normalizes an arbitrary relative path string to forward slashes without leading `./`.
+pub(crate) fn normalize_slashes(rel: &str) -> String {
+    let replaced = rel.replace('\\', "/");
+    let trimmed = replaced.strip_prefix("./").unwrap_or(&replaced);
+    String::from(trimmed)
+}
+
+/// Discovers the nearest Cargo workspace or single-crate package via
+/// `cargo metadata --format-version 1 --no-deps`.
+pub(crate) fn discover_workspace() -> Result<WorkspaceInfo, String> {
+    let cwd = env::current_dir()
+        .map_err(|err| format!("Failed to read current working directory: {err}"))?;
+    discover_workspace_in(&cwd)
+}
+
+/// Discovers the Cargo workspace/package containing `dir`.
+pub(crate) fn discover_workspace_in(dir: &Path) -> Result<WorkspaceInfo, String> {
+    let output = cargo_command(dir)
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .output()
+        .map_err(|err| format!("Failed to invoke `cargo metadata`: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "`cargo metadata --format-version 1 --no-deps` failed in `{}`:\n{}",
+            dir.display(),
+            stderr.trim()
+        ));
+    }
+
+    let meta: JsonValue = serde_json::from_slice(&output.stdout)
+        .map_err(|err| format!("Failed to parse `cargo metadata` JSON output: {err}"))?;
+
+    let root_str = meta
+        .get("workspace_root")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| String::from("`cargo metadata` output missing `workspace_root`"))?;
+    let root = PathBuf::from(root_str);
+
+    let root_manifest = root.join("Cargo.toml");
+    let root_toml_text = fs::read_to_string(&root_manifest)
+        .map_err(|err| format!("Failed to read `{}`: {err}", root_manifest.display()))?;
+    let root_table: toml::Table = toml::from_str(&root_toml_text).map_err(|err| {
+        format!(
+            "Failed to parse `{}` as TOML: {err}",
+            root_manifest.display()
+        )
+    })?;
+    let is_workspace = root_table.contains_key("workspace");
+
+    let member_ids: BTreeSet<String> = meta
+        .get("workspace_members")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| String::from("`cargo metadata` output missing `workspace_members`"))?
+        .iter()
+        .filter_map(JsonValue::as_str)
+        .map(String::from)
+        .collect();
+
+    let packages = meta
+        .get("packages")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| String::from("`cargo metadata` output missing `packages`"))?;
+
+    let mut members_by_manifest: BTreeMap<String, MemberInfo> = BTreeMap::new();
+
+    for pkg in packages {
+        let Some(id) = pkg.get("id").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        if !member_ids.contains(id) {
+            continue;
+        }
+        let Some(name) = pkg.get("name").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        let Some(manifest_str) = pkg.get("manifest_path").and_then(JsonValue::as_str) else {
+            continue;
+        };
+
+        let manifest_path = PathBuf::from(manifest_str);
+        let rel_manifest_path = normalize_rel_path(&root, &manifest_path)
+            .ok_or_else(|| format!("Member manifest `{manifest_str}` is outside workspace root"))?;
+        let member_dir = manifest_path
+            .parent()
+            .ok_or_else(|| format!("Member manifest `{manifest_str}` has no parent directory"))?;
+
+        let mut dir_set: BTreeSet<String> = BTreeSet::new();
+        let mut extra_files: BTreeSet<String> = BTreeSet::new();
+
+        for standard_sub in ["src", "tests", "benches", "examples"] {
+            let candidate = member_dir.join(standard_sub);
+            if candidate.is_dir()
+                && let Some(rel_dir) = normalize_rel_path(&root, &candidate)
+            {
+                let _: bool = dir_set.insert(rel_dir);
+            }
+        }
+
+        if let Some(targets) = pkg.get("targets").and_then(JsonValue::as_array) {
+            for target in targets {
+                let Some(src_path_str) = target.get("src_path").and_then(JsonValue::as_str) else {
+                    continue;
+                };
+                let src_path = PathBuf::from(src_path_str);
+                let Some(rel_file) = normalize_rel_path(&root, &src_path) else {
+                    continue;
+                };
+
+                let covered_by_dir = dir_set.iter().any(|d| {
+                    let prefix = format!("{d}/");
+                    rel_file.starts_with(&prefix)
+                });
+                if !covered_by_dir {
+                    let _: bool = extra_files.insert(rel_file);
+                }
+            }
+        }
+
+        let info = MemberInfo {
+            name: String::from(name),
+            manifest_path,
+            rel_manifest_path: rel_manifest_path.clone(),
+            src_dirs: dir_set.into_iter().collect(),
+            extra_rs_files: extra_files.into_iter().collect(),
+        };
+        let _: Option<MemberInfo> = members_by_manifest.insert(rel_manifest_path, info);
+    }
+
+    Ok(WorkspaceInfo {
+        root,
+        is_workspace,
+        members: members_by_manifest.into_values().collect(),
+    })
+}
+
+impl ReinsConfig {
+    /// Mandatory governance paths that are ALWAYS protected regardless of `.reins.toml`.
+    fn mandatory_protected_paths(ws: &WorkspaceInfo) -> Vec<String> {
+        let mut set: BTreeSet<String> = BTreeSet::new();
+        for fixed in [
+            "Cargo.toml",
+            ".reins.toml",
+            LOCK_FILE_NAME,
+            ".cargo/config.toml",
+            ".cargo/config",
+            "clippy.toml",
+            ".clippy.toml",
+            "rust-toolchain.toml",
+            "rust-toolchain",
+            "CODEOWNERS",
+            ".github/CODEOWNERS",
+            ".github/workflows/",
+        ] {
+            let _: bool = set.insert(String::from(fixed));
+        }
+
+        // Protect every workspace member manifest (prevents E4 lint detachment).
+        for member in &ws.members {
+            let _: bool = set.insert(member.rel_manifest_path.clone());
+        }
+
+        // Protect governance crates & regression suites when present in this repository.
+        for optional_dir in [
+            "crates/reins-contracts/",
+            "crates/cargo-reins/",
+            "tests/regression/",
+        ] {
+            if ws.root.join(optional_dir).is_dir() {
+                let _: bool = set.insert(String::from(optional_dir));
+            }
+        }
+
+        set.into_iter().collect()
+    }
+
+    fn default_scan_targets(ws: &WorkspaceInfo) -> (Vec<String>, Vec<String>) {
+        let mut dirs: BTreeSet<String> = BTreeSet::new();
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        for member in &ws.members {
+            for d in &member.src_dirs {
+                let _: bool = dirs.insert(d.clone());
+            }
+            for f in &member.extra_rs_files {
+                let _: bool = files.insert(f.clone());
+            }
+        }
+        if dirs.is_empty() && files.is_empty() {
+            let _: bool = dirs.insert(String::from("src"));
+            let _: bool = dirs.insert(String::from("tests"));
+        }
+        (dirs.into_iter().collect(), files.into_iter().collect())
+    }
+
+    /// Loads `.reins.toml` in strict fail-closed mode and merges mandatory protections.
+    pub(crate) fn load(ws: &WorkspaceInfo) -> Result<Self, String> {
+        let (mut scan_dirs, extra_rs_files) = Self::default_scan_targets(ws);
+        let mut protected_set: BTreeSet<String> =
+            Self::mandatory_protected_paths(ws).into_iter().collect();
+        let mut protected_file_prefix = String::from("spec_");
+        let mut base_branch: Option<String> = None;
+
+        let cfg_path = ws.root.join(".reins.toml");
+        if cfg_path.is_file() {
+            let content = fs::read_to_string(&cfg_path)
+                .map_err(|err| format!("Failed to read `{}`: {err}", cfg_path.display()))?;
+            let table: toml::Table = toml::from_str(&content).map_err(|err| {
+                format!(
+                    "Invalid TOML in `{}` (fail-closed): {err}",
+                    cfg_path.display()
+                )
+            })?;
+
+            for (key, value) in &table {
+                match key.as_str() {
+                    "scan_dirs" => {
+                        let parsed = parse_non_empty_string_array("scan_dirs", value)?;
+                        scan_dirs = parsed;
+                    }
+                    "protected_paths" => {
+                        let parsed = parse_non_empty_string_array("protected_paths", value)?;
+                        for entry in parsed {
+                            let _: bool = protected_set.insert(normalize_slashes(&entry));
+                        }
+                    }
+                    "protected_file_prefix" => {
+                        let Some(s) = value.as_str() else {
+                            return Err(String::from(
+                                "`.reins.toml` key `protected_file_prefix` must be a string",
+                            ));
+                        };
+                        protected_file_prefix = String::from(s);
+                    }
+                    "base_branch" => {
+                        let Some(s) = value.as_str() else {
+                            return Err(String::from(
+                                "`.reins.toml` key `base_branch` must be a string",
+                            ));
+                        };
+                        if s.trim().is_empty() {
+                            return Err(String::from(
+                                "`.reins.toml` key `base_branch` must not be empty",
+                            ));
+                        }
+                        base_branch = Some(String::from(s));
+                    }
+                    unknown => {
+                        return Err(format!(
+                            "Unknown key `{unknown}` in `.reins.toml` (fail-closed). \
+                             Supported keys: `scan_dirs`, `protected_paths`, `protected_file_prefix`, `base_branch`."
+                        ));
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            scan_dirs,
+            extra_rs_files,
+            protected_paths: protected_set.into_iter().collect(),
+            protected_file_prefix,
+            base_branch,
+        })
+    }
+
+    /// Returns `true` if `rel_path` is a protected governance, manifest, build script,
+    /// or specification file.
+    pub(crate) fn is_protected_path(&self, rel_path: &str) -> bool {
+        let norm = normalize_slashes(rel_path);
+        for rule in &self.protected_paths {
+            let norm_rule = normalize_slashes(rule);
+            if norm_rule.ends_with('/') {
+                if norm.starts_with(&norm_rule) {
+                    return true;
+                }
+            } else if norm == norm_rule {
+                return true;
+            }
+        }
+
+        if let Some(file_name) = Path::new(&norm).file_name().and_then(|n| n.to_str()) {
+            // Any Cargo build script can emit arbitrary `rustc-cfg` or run code at build time.
+            if file_name == "build.rs" {
+                return true;
+            }
+            if !self.protected_file_prefix.is_empty()
+                && file_name.starts_with(&self.protected_file_prefix)
+                && file_name.ends_with(".rs")
+            {
+                return true;
+            }
+        }
+
+        false
+    }
+}
+
+fn parse_non_empty_string_array(key: &str, value: &TomlValue) -> Result<Vec<String>, String> {
+    let Some(arr) = value.as_array() else {
+        return Err(format!(
+            "`.reins.toml` key `{key}` must be an array of strings"
+        ));
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(s) = item.as_str() else {
+            return Err(format!(
+                "`.reins.toml` key `{key}` must contain only strings"
+            ));
+        };
+        if s.trim().is_empty() {
+            return Err(format!(
+                "`.reins.toml` key `{key}` must not contain empty strings"
+            ));
+        }
+        out.push(String::from(s));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fail_closed_on_malformed_or_unknown_reins_toml() {
+        let pid = std::process::id();
+        let tmp = env::temp_dir().join(format!("reins-config-test-{pid}"));
+        if tmp.exists() {
+            fs::remove_dir_all(&tmp).expect("cleanup temp dir");
+        }
+        fs::create_dir_all(&tmp).expect("create temp dir");
+
+        let ws = WorkspaceInfo {
+            root: tmp.clone(),
+            is_workspace: false,
+            members: vec![],
+        };
+
+        // Unknown key must fail-closed.
+        fs::write(tmp.join(".reins.toml"), "unknown_key = true\n").expect("write toml");
+        let err = ReinsConfig::load(&ws).expect_err("unknown key must fail");
+        assert!(err.contains("Unknown key"));
+
+        // Malformed multi-line array must fail-closed.
+        fs::write(tmp.join(".reins.toml"), "scan_dirs = [\n  \"src\",\n").expect("write bad toml");
+        let err = ReinsConfig::load(&ws).expect_err("malformed toml must fail");
+        assert!(err.contains("Invalid TOML"));
+
+        // Valid multi-line array must parse cleanly and preserve mandatory paths.
+        fs::write(
+            tmp.join(".reins.toml"),
+            "scan_dirs = [\n  \"src\",\n  \"tests\",\n]\nprotected_paths = [\n  \"docs/spec.md\",\n]\n",
+        )
+        .expect("write valid multi-line toml");
+        let cfg = ReinsConfig::load(&ws).expect("valid multi-line toml should parse");
+        assert_eq!(cfg.scan_dirs, vec!["src", "tests"]);
+        assert!(cfg.is_protected_path("docs/spec.md"));
+        assert!(cfg.is_protected_path("Cargo.toml"));
+        assert!(cfg.is_protected_path("clippy.toml"));
+        assert!(cfg.is_protected_path("reins.lock"));
+        assert!(cfg.is_protected_path("crates/foo/build.rs"));
+        assert!(cfg.is_protected_path("crates/foo/src/spec_bar.rs"));
+
+        fs::remove_dir_all(&tmp).expect("remove temp dir");
+    }
+}

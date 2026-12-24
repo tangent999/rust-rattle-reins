@@ -36,7 +36,7 @@ Assuming the Trusted Computing Base (Section 4) is intact and branch protection 
    - Tests run with `-- --include-ignored`, and `cargo test -- --list` is checked against the test inventory locked in `reins.lock` so existing tests cannot quietly disappear.
 3. **Protected-file tamper detection across commits & PRs**:
    - `reins.lock` records normalized SHA-256 digests of all protected files (manifests, `clippy.toml`, `.reins.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `**/build.rs`, `.github/`, governance crates, and `**/spec_*.rs`), catching committed tampering locally and in CI.
-   - PR CI runs `cargo reins verify --ci --base origin/<base>` (forbidding `--allow-spec-edit`), rejecting any unauthorized modification to protected files or `reins.lock` unless a human maintainer reviews the diff, grants `CODEOWNERS` approval, and applies the `spec-edit-approved` label.
+   - CI runs `cargo reins verify --ci` (forbidding `--allow-spec-edit` and verifying `reins.lock` + full test/lint gates), reports any protected-file diff vs `origin/<base>` in the PR job summary for `.github/CODEOWNERS` human review, and downstream repos that want hard PR rejection on any protected-file edit can run `cargo reins verify --ci --base origin/<base>`.
 4. **Rustflags isolation**:
    - `cargo reins` clears `RUSTFLAGS` / `CARGO_BUILD_RUSTFLAGS` / `CARGO_TARGET_*_RUSTFLAGS`, forces `CARGO_ENCODED_RUSTFLAGS=""`, and fails closed if any ancestor `.cargo/config(.toml)` contains lint-suppressing flags such as `--cap-lints`.
 5. **Fail-closed supervision**:
@@ -75,5 +75,5 @@ To activate the CI trust anchor on `main`, a repository admin must configure **S
 
 1. **Require a pull request before merging** (no direct pushes to `main`).
 2. **Require review from Code Owners** (activates `.github/CODEOWNERS`).
-3. **Require status checks to pass before merging**: select `Verify (ubuntu-latest)`, `Verify (macos-latest)`, `Verify (windows-latest)`, `MSRV Check (Rust 1.88.0)`, and `Red-Team Bypass Regression (Ubuntu)`.
-4. **Restrict label/merge permissions**: ensure AI coding agents cannot self-approve PRs or add the `spec-edit-approved` label without human review.
+3. **Require status checks to pass before merging**: select `Verify (ubuntu-latest)`, `Verify (macos-latest)`, `Verify (windows-latest)`, `MSRV Check (Rust 1.88.0)`, and `Benchmarks & Red-Team Suite (Ubuntu)`.
+4. **Optional stricter PR gate for downstream business repos**: replace `cargo reins verify --ci` with `cargo reins verify --ci --base origin/${{ github.base_ref }}` in CI if you want any PR touching protected specs/manifests/lockfile to fail CI outright until explicitly approved.

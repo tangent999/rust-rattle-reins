@@ -56,7 +56,7 @@
 | [`reins.lock`](reins.lock) | 人类维护的受保护文件 SHA-256 锁与基线测试清单 |
 | [`THREAT_MODEL.md`](THREAT_MODEL.md) | 威胁模型：对手假设、L0 保证范围、已知局限、TCB 与 GitHub 分支保护清单 |
 | [`.github/CODEOWNERS`](.github/CODEOWNERS) | 要求对 manifest、锁文件、规范、clippy/CI 配置和监管 crate 的改动必须人工审批 |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | 三平台 CI（PR `--ci --base` 严格校验、MSRV `1.88.0`、红队绕过回归） |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | 三平台 CI（`--ci` 门禁校验、受保护文件 diff 摘要、MSRV `1.88.0`、红队与吞吐量基准全跑） |
 | [`.cargo/config.toml`](.cargo/config.toml) | 注册跨平台 `cargo reins` 命令别名 |
 | [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) | 给 AI 编程助手的硬约束规则 |
 | [`skills/rust-rattle-reins/SKILL.md`](skills/rust-rattle-reins/SKILL.md) | 标准 Agent Skill（含 [`workflow.md`](skills/rust-rattle-reins/references/workflow.md) 与 [`lint-cheatsheet.md`](skills/rust-rattle-reins/references/lint-cheatsheet.md)） |

@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/reins-contracts",
     "crates/reins-demo",
+    "tests/metrics",
+    "tests/regression",
     "xtask",
 ]
 

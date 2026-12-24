@@ -45,6 +45,7 @@ fn is_protected_path(rel_path: &str) -> bool {
         || norm == ".cargo/config.toml"
         || norm.starts_with("xtask/")
         || norm.starts_with("crates/reins-contracts/")
+        || norm.starts_with("tests/regression/")
     {
         return true;
     }
@@ -108,6 +109,10 @@ COMMANDS:
                     4) Strict compile-time gate (`cargo clippy --workspace --all-targets -- -D warnings`)
                     5) Unit & oracle differential tests (`cargo test --workspace`)
     audit         Run only the anti-cheating source & tamper checks
+    metrics       Run both zero-token reproducible quantitative benchmarks:
+                    1) Live 10-case Red-Team AI Bypass Catch Rate (`red_team_bypass`)
+                    2) Release Throughput (MB/s) & Zero-Overhead Contract Proof (`throughput_bench`)
+    regression    Run the release regression test suite (`reins-regression --release`)
     help          Show this help message
 
 FLAGS:
@@ -409,8 +414,49 @@ fn run(opts: &Options) -> Result<(), String> {
             println!("\nALL REINS VERIFICATION GATES PASSED.");
             Ok(())
         }
+        "metrics" => {
+            run_step(
+                "[reins metrics 1/2] Running Live Red-Team AI Bypass Benchmark...",
+                &root,
+                "cargo",
+                &[
+                    "run",
+                    "--quiet",
+                    "--package",
+                    "reins-metrics",
+                    "--bin",
+                    "red_team_bypass",
+                ],
+            )?;
+            run_step(
+                "[reins metrics 2/2] Running Release Throughput & Zero-Overhead Benchmark...",
+                &root,
+                "cargo",
+                &[
+                    "run",
+                    "--quiet",
+                    "--release",
+                    "--package",
+                    "reins-metrics",
+                    "--bin",
+                    "throughput_bench",
+                ],
+            )?;
+            println!("ALL QUANTITATIVE METRICS BENCHMARKS COMPLETED.");
+            Ok(())
+        }
+        "regression" => {
+            run_step(
+                "[reins regression] Running Release Regression Test Suite...",
+                &root,
+                "cargo",
+                &["test", "--package", "reins-regression", "--release"],
+            )?;
+            println!("\nALL RELEASE REGRESSION TESTS PASSED.");
+            Ok(())
+        }
         other => Err(format!(
-            "Unknown command: `{other}` (expected `verify`, `audit`, or `help`)"
+            "Unknown command: `{other}` (expected `verify`, `audit`, `metrics`, `regression`, or `help`)"
         )),
     }
 }

@@ -20,5 +20,7 @@ jobs:
           components: clippy, rustfmt
       - name: Run cross-platform AI governance verification
         run: cargo reins verify
+      - name: Run release regression suite
+        run: cargo reins regression
       - name: Verify release build compiles cleanly
         run: cargo test --workspace --release

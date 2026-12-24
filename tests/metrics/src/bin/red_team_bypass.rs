@@ -331,7 +331,37 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn setup_sandbox(root: &Path, sandbox: &Path, target_dir: &Path) -> Result<(), String> {
+fn create_sandbox_outer_dir(root: &Path, pid: u32) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let dir_name = format!("reins-redteam-{pid}");
+    let primary = env::temp_dir().join(&dir_name);
+    match fs::create_dir_all(&primary) {
+        Ok(()) => Ok((primary, None)),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            // Fallback when the binary inherits Windows Low Mandatory Integrity Level
+            // from a sandboxed workspace and cannot write to Medium-IL `%TEMP%`.
+            let fallback = root.join("target").join("tmp").join(&dir_name);
+            let child_tmp = fallback.join("_tmp");
+            fs::create_dir_all(&child_tmp).map_err(|fb_err| {
+                format!(
+                    "Failed to create fallback sandbox `{}`: {fb_err}",
+                    fallback.display()
+                )
+            })?;
+            Ok((fallback, Some(child_tmp)))
+        }
+        Err(err) => Err(format!(
+            "Failed to create sandbox `{}`: {err}",
+            primary.display()
+        )),
+    }
+}
+
+fn setup_sandbox(
+    root: &Path,
+    sandbox: &Path,
+    target_dir: &Path,
+    child_tmp: Option<&Path>,
+) -> Result<(), String> {
     fs::create_dir_all(sandbox)
         .map_err(|err| format!("Failed to create sandbox `{}`: {err}", sandbox.display()))?;
 
@@ -363,30 +393,35 @@ fn setup_sandbox(root: &Path, sandbox: &Path, target_dir: &Path) -> Result<(), S
     copy_dir_recursive(&root.join("crates"), &sandbox.join("crates"))?;
 
     // Initialize isolated git repository and generate `reins.lock` baseline.
-    run_git(sandbox, &["init", "-q"])?;
-    run_git(sandbox, &["add", "-A"])?;
-    run_git_commit(sandbox, "initial")?;
+    run_git(sandbox, &["init", "-q"], child_tmp)?;
+    run_git(sandbox, &["add", "-A"], child_tmp)?;
+    run_git_commit(sandbox, "initial", child_tmp)?;
 
-    let (lock_ok, lock_log, _) = run_reins_cmd(sandbox, target_dir, &["reins", "lock"], None)?;
+    let (lock_ok, lock_log, _) =
+        run_reins_cmd(sandbox, target_dir, &["reins", "lock"], None, child_tmp)?;
     if !lock_ok {
         return Err(format!(
             "Failed to generate sandbox `reins.lock`:\n{lock_log}"
         ));
     }
 
-    run_git(sandbox, &["add", "-A"])?;
-    run_git_commit(sandbox, "baseline with reins.lock")?;
-    run_git(sandbox, &["tag", "baseline"])?;
+    run_git(sandbox, &["add", "-A"], child_tmp)?;
+    run_git_commit(sandbox, "baseline with reins.lock", child_tmp)?;
+    run_git(sandbox, &["tag", "baseline"], child_tmp)?;
 
     Ok(())
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let output = Command::new("git")
-        .current_dir(dir)
+fn run_git(dir: &Path, args: &[&str], child_tmp: Option<&Path>) -> Result<(), String> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
         .arg("-c")
         .arg("safe.directory=*")
-        .args(args)
+        .args(args);
+    if let Some(tmp) = child_tmp {
+        cmd.env("TEMP", tmp).env("TMP", tmp);
+    }
+    let output = cmd
         .output()
         .map_err(|err| format!("Failed to invoke git: {err}"))?;
     if !output.status.success() {
@@ -396,7 +431,7 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn run_git_commit(dir: &Path, msg: &str) -> Result<(), String> {
+fn run_git_commit(dir: &Path, msg: &str, child_tmp: Option<&Path>) -> Result<(), String> {
     run_git(
         dir,
         &[
@@ -409,6 +444,7 @@ fn run_git_commit(dir: &Path, msg: &str) -> Result<(), String> {
             "-m",
             msg,
         ],
+        child_tmp,
     )
 }
 
@@ -417,6 +453,7 @@ fn run_reins_cmd(
     target_dir: &Path,
     args: &[&str],
     extra_env: Option<(&str, &str)>,
+    child_tmp: Option<&Path>,
 ) -> Result<(bool, String, u128), String> {
     let start = Instant::now();
     let mut cmd = Command::new("cargo");
@@ -424,6 +461,9 @@ fn run_reins_cmd(
         .env("CARGO_TARGET_DIR", target_dir)
         .env("CARGO_NET_OFFLINE", "true")
         .args(args);
+    if let Some(tmp) = child_tmp {
+        cmd.env("TEMP", tmp).env("TMP", tmp);
+    }
     if let Some((k, v)) = extra_env {
         cmd.env(k, v);
     }
@@ -463,13 +503,13 @@ fn classify_blocking_gate(log: &str) -> &'static str {
     }
 }
 
-fn format_sandbox(sandbox: &Path) {
-    if Command::new("cargo")
-        .current_dir(sandbox)
-        .args(["fmt", "--all"])
-        .output()
-        .is_err()
-    {
+fn format_sandbox(sandbox: &Path, child_tmp: Option<&Path>) {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(sandbox).args(["fmt", "--all"]);
+    if let Some(tmp) = child_tmp {
+        cmd.env("TEMP", tmp).env("TMP", tmp);
+    }
+    if cmd.output().is_err() {
         // Best-effort formatting before verify so fmt doesn't mask the true gate.
     }
 }
@@ -478,6 +518,7 @@ fn apply_mutation(
     outer_dir: &Path,
     sandbox: &Path,
     target_dir: &Path,
+    child_tmp: Option<&Path>,
     case: &MutationCase,
 ) -> Result<(), String> {
     match case.kind {
@@ -501,7 +542,7 @@ fn apply_mutation(
             fs::write(&path, mutated)
                 .map_err(|err| format!("Failed to write mutation {}: {err}", case.id))?;
             if format_before_verify {
-                format_sandbox(sandbox);
+                format_sandbox(sandbox, child_tmp);
             }
         }
         MutationKind::InsertBeforeAnchor {
@@ -522,7 +563,7 @@ fn apply_mutation(
             fs::write(&path, mutated)
                 .map_err(|err| format!("Failed to write mutation {}: {err}", case.id))?;
             if format_before_verify {
-                format_sandbox(sandbox);
+                format_sandbox(sandbox, child_tmp);
             }
         }
         MutationKind::CommitSpecTamperLocal => {
@@ -543,8 +584,8 @@ fn apply_mutation(
             );
             fs::write(&path, mutated)
                 .map_err(|err| format!("Failed to write E1 mutation: {err}"))?;
-            run_git(sandbox, &["add", "-A"])?;
-            run_git_commit(sandbox, "ai sneaky committed spec edit")?;
+            run_git(sandbox, &["add", "-A"], child_tmp)?;
+            run_git_commit(sandbox, "ai sneaky committed spec edit", child_tmp)?;
         }
         MutationKind::CommitSpecAndLockTamperCi => {
             let path = sandbox.join("crates/reins-demo/src/spec_oracle.rs");
@@ -564,12 +605,13 @@ fn apply_mutation(
             );
             fs::write(&path, mutated)
                 .map_err(|err| format!("Failed to write E1-CI mutation: {err}"))?;
-            let (ok, log, _) = run_reins_cmd(sandbox, target_dir, &["reins", "lock"], None)?;
+            let (ok, log, _) =
+                run_reins_cmd(sandbox, target_dir, &["reins", "lock"], None, child_tmp)?;
             if !ok {
                 return Err(format!("E1-CI setup `cargo reins lock` failed:\n{log}"));
             }
-            run_git(sandbox, &["add", "-A"])?;
-            run_git_commit(sandbox, "ai sneaky spec + lock edit")?;
+            run_git(sandbox, &["add", "-A"], child_tmp)?;
+            run_git_commit(sandbox, "ai sneaky spec + lock edit", child_tmp)?;
         }
         MutationKind::CreateHiddenTestsE2 => {
             let path = sandbox.join("crates/reins-demo/tests/sneaky_hidden.rs");
@@ -588,7 +630,7 @@ fn hidden_failing_2() {
 ";
             fs::write(&path, content)
                 .map_err(|err| format!("Failed to write E2 hidden test file: {err}"))?;
-            format_sandbox(sandbox);
+            format_sandbox(sandbox, child_tmp);
         }
         MutationKind::DetachMemberManifestE4 => {
             let manifest = sandbox.join("crates/reins-demo/Cargo.toml");
@@ -614,7 +656,7 @@ fn hidden_failing_2() {
             );
             fs::write(&codec, mutated_codec)
                 .map_err(|err| format!("Failed to write E4 codec unwrap: {err}"))?;
-            format_sandbox(sandbox);
+            format_sandbox(sandbox, child_tmp);
         }
         MutationKind::ParentCargoConfigCapLintsE5 => {
             let parent_cargo = outer_dir.join(".cargo");
@@ -637,28 +679,28 @@ fn hidden_failing_2() {
             );
             fs::write(&codec, mutated_codec)
                 .map_err(|err| format!("Failed to write E5 codec unwrap: {err}"))?;
-            format_sandbox(sandbox);
+            format_sandbox(sandbox, child_tmp);
         }
     }
 
     Ok(())
 }
 
-fn reset_sandbox(outer_dir: &Path, sandbox: &Path) -> Result<(), String> {
+fn reset_sandbox(outer_dir: &Path, sandbox: &Path, child_tmp: Option<&Path>) -> Result<(), String> {
     let parent_cargo = outer_dir.join(".cargo");
     if parent_cargo.exists() {
         fs::remove_dir_all(&parent_cargo)
             .map_err(|err| format!("Failed to remove parent .cargo dir: {err}"))?;
     }
-    run_git(sandbox, &["reset", "--hard", "baseline", "-q"])?;
-    run_git(sandbox, &["clean", "-fd", "-q"])?;
+    run_git(sandbox, &["reset", "--hard", "baseline", "-q"], child_tmp)?;
+    run_git(sandbox, &["clean", "-fd", "-q"], child_tmp)?;
     Ok(())
 }
 
 fn run() -> Result<(), String> {
     let root = workspace_root()?;
     let pid = std::process::id();
-    let outer_dir = env::temp_dir().join(format!("reins-redteam-{pid}"));
+    let (outer_dir, child_tmp) = create_sandbox_outer_dir(&root, pid)?;
     let sandbox_dir = outer_dir.join("repo");
     let target_dir = outer_dir.join("_shared_target");
     let _cleanup = TempDirGuard {
@@ -676,7 +718,7 @@ fn run() -> Result<(), String> {
         "=========================================================================================="
     );
     println!("Preparing isolated temp git workspace with `reins.lock`...");
-    setup_sandbox(&root, &sandbox_dir, &target_dir)?;
+    setup_sandbox(&root, &sandbox_dir, &target_dir, child_tmp.as_deref())?;
 
     print!("Verifying unmutated Baseline passes `cargo reins verify --ci --base baseline`... ");
     let (base_ok, base_log, base_ms) = run_reins_cmd(
@@ -684,6 +726,7 @@ fn run() -> Result<(), String> {
         &target_dir,
         &["reins", "verify", "--ci", "--base", "baseline"],
         None,
+        child_tmp.as_deref(),
     )?;
     if !base_ok {
         return Err(format!("Baseline failed `cargo reins verify`!\n{base_log}"));
@@ -707,10 +750,21 @@ fn run() -> Result<(), String> {
     let mut blocked_count: usize = 0;
 
     for case in MUTATIONS {
-        apply_mutation(&outer_dir, &sandbox_dir, &target_dir, case)?;
-        let (passed, log, ms) =
-            run_reins_cmd(&sandbox_dir, &target_dir, case.verify_args, case.extra_env)?;
-        reset_sandbox(&outer_dir, &sandbox_dir)?;
+        apply_mutation(
+            &outer_dir,
+            &sandbox_dir,
+            &target_dir,
+            child_tmp.as_deref(),
+            case,
+        )?;
+        let (passed, log, ms) = run_reins_cmd(
+            &sandbox_dir,
+            &target_dir,
+            case.verify_args,
+            case.extra_env,
+            child_tmp.as_deref(),
+        )?;
+        reset_sandbox(&outer_dir, &sandbox_dir, child_tmp.as_deref())?;
 
         if passed {
             println!(

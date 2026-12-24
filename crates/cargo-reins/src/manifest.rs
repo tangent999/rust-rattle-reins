@@ -318,12 +318,7 @@ mod tests {
 
     #[test]
     fn detects_member_manifest_detachment() {
-        let pid = std::process::id();
-        let tmp = env::temp_dir().join(format!("reins-manifest-test-{pid}"));
-        if tmp.exists() {
-            fs::remove_dir_all(&tmp).expect("cleanup temp dir");
-        }
-        fs::create_dir_all(&tmp).expect("create temp dir");
+        let tmp = crate::config::create_test_temp_dir("reins-manifest-test");
 
         let member_toml = tmp.join("Cargo.toml");
         fs::write(

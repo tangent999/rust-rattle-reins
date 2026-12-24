@@ -5,6 +5,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use serde_json::Value as JsonValue;
 use toml::Value as TomlValue;
@@ -40,6 +41,58 @@ pub(crate) struct ReinsConfig {
     pub(crate) base_branch: Option<String>,
 }
 
+/// Returns `true` if the OS `%TEMP%`/`$TMPDIR` is writable by the current process.
+///
+/// On Windows, binaries compiled inside a workspace carrying `Low Mandatory Level`
+/// inherit Low Integrity Level and receive `PermissionDenied` (os error 5) when
+/// writing to Medium-IL `%TEMP%`. Detecting this once lets `cargo_command` redirect
+/// `TEMP`/`TMP` for spawned `cargo`/`rustc`/linker processes to `target/tmp`.
+fn os_temp_dir_is_writable() -> bool {
+    static WRITABLE: OnceLock<bool> = OnceLock::new();
+    *WRITABLE.get_or_init(|| {
+        let probe = env::temp_dir().join(format!(".reins-tmp-probe-{}", std::process::id()));
+        match fs::create_dir(&probe) {
+            Ok(()) => {
+                if fs::remove_dir(&probe).is_err() {
+                    // Best-effort cleanup of probe directory.
+                }
+                true
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => true,
+            Err(_) => false,
+        }
+    })
+}
+
+fn resolve_fallback_tmp_dir(dir: &Path) -> Option<PathBuf> {
+    if let Ok(target_dir) = env::var("CARGO_TARGET_DIR")
+        && !target_dir.trim().is_empty()
+    {
+        let tmp = PathBuf::from(target_dir).join("tmp");
+        if fs::create_dir_all(&tmp).is_ok() {
+            return Some(tmp);
+        }
+    }
+
+    let mut cur: Option<&Path> = Some(dir);
+    while let Some(candidate) = cur {
+        if candidate.join("target").is_dir() {
+            let tmp = candidate.join("target").join("tmp");
+            if fs::create_dir_all(&tmp).is_ok() {
+                return Some(tmp);
+            }
+        }
+        cur = candidate.parent();
+    }
+
+    let tmp = dir.join("target").join("tmp");
+    if fs::create_dir_all(&tmp).is_ok() {
+        Some(tmp)
+    } else {
+        None
+    }
+}
+
 /// Builds a `cargo` `Command` with all `RUSTFLAGS` injection vectors neutralized.
 ///
 /// Setting `CARGO_ENCODED_RUSTFLAGS=""` takes highest precedence in Cargo over
@@ -57,6 +110,13 @@ pub(crate) fn cargo_command(root: &Path) -> Command {
             cmd.env_remove(&key);
         }
     }
+
+    if !os_temp_dir_is_writable()
+        && let Some(fallback_tmp) = resolve_fallback_tmp_dir(root)
+    {
+        cmd.env("TEMP", &fallback_tmp).env("TMP", &fallback_tmp);
+    }
+
     cmd
 }
 
@@ -397,17 +457,40 @@ fn parse_non_empty_string_array(key: &str, value: &TomlValue) -> Result<Vec<Stri
 }
 
 #[cfg(test)]
+pub(crate) fn create_test_temp_dir(prefix: &str) -> PathBuf {
+    let dir_name = format!("{prefix}-{}", std::process::id());
+    let primary = env::temp_dir().join(&dir_name);
+    if primary.exists() && fs::remove_dir_all(&primary).is_err() {
+        // Best-effort cleanup before attempting creation.
+    }
+    match fs::create_dir_all(&primary) {
+        Ok(()) => primary,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            // Fallback when the compiled binary inherits Windows Low Mandatory Integrity Level
+            // from a sandboxed workspace directory and cannot write to Medium-IL `%TEMP%`.
+            let fallback = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("target")
+                .join("tmp")
+                .join(&dir_name);
+            if fallback.exists() {
+                fs::remove_dir_all(&fallback).expect("cleanup fallback temp dir");
+            }
+            fs::create_dir_all(&fallback).expect("create fallback temp dir under target/tmp");
+            fallback
+        }
+        Err(err) => panic!("create temp dir `{}`: {err}", primary.display()),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn fail_closed_on_malformed_or_unknown_reins_toml() {
-        let pid = std::process::id();
-        let tmp = env::temp_dir().join(format!("reins-config-test-{pid}"));
-        if tmp.exists() {
-            fs::remove_dir_all(&tmp).expect("cleanup temp dir");
-        }
-        fs::create_dir_all(&tmp).expect("create temp dir");
+        let tmp = create_test_temp_dir("reins-config-test");
 
         let ws = WorkspaceInfo {
             root: tmp.clone(),

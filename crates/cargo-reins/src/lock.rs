@@ -491,12 +491,7 @@ mod tests {
 
     #[test]
     fn normalized_sha256_matches_across_crlf_and_lf() {
-        let pid = std::process::id();
-        let tmp = std::env::temp_dir().join(format!("reins-hash-test-{pid}"));
-        if tmp.exists() {
-            fs::remove_dir_all(&tmp).expect("cleanup temp dir");
-        }
-        fs::create_dir_all(&tmp).expect("create temp dir");
+        let tmp = crate::config::create_test_temp_dir("reins-hash-test");
 
         let lf = tmp.join("lf.rs");
         let crlf = tmp.join("crlf.rs");

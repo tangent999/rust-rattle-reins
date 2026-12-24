@@ -108,10 +108,10 @@ fn common_prefix_len(a: &[u8], b: &[u8], limit: usize) -> usize {
     };
 
     let mut matched: usize = 0;
-    let a_chunks = a_slice.chunks_exact(8);
-    let b_chunks = b_slice.chunks_exact(8);
+    let (a_chunks, _) = a_slice.as_chunks::<8>();
+    let (b_chunks, _) = b_slice.as_chunks::<8>();
 
-    for (ac, bc) in a_chunks.zip(b_chunks) {
+    for (ac, bc) in a_chunks.iter().zip(b_chunks.iter()) {
         if ac == bc {
             matched = matched.saturating_add(8);
         } else {
@@ -287,7 +287,7 @@ pub fn encode_fast(input: &[u8]) -> Vec<u8> {
             if let Some(next_pos) = cur_pos.checked_add(1)
                 && next_pos < emitter.pos()
             {
-                let _ = heuristic.propose_and_record(input, next_pos);
+                let _: Option<MatchProposal> = heuristic.propose_and_record(input, next_pos);
             }
             ensures!(matched_len >= MIN_MATCH_LEN);
         } else {

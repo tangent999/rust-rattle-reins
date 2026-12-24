@@ -6,13 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-description = "Cross-platform compile-time AI governance supervisor (`cargo reins init` / `verify` / `audit`) inspired by anthropics/rattle."
+description = "Cross-platform compile-time AI governance supervisor (`cargo reins init` / `verify` / `audit` / `lock`) inspired by anthropics/rattle."
 keywords = ["cargo", "clippy", "verification", "ai", "contracts"]
 categories = ["development-tools::cargo-plugins", "development-tools::testing"]
 
 [[bin]]
 name = "cargo-reins"
 path = "src/main.rs"
+
+[dependencies]
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+serde_json = "1"
+sha2 = "0.10"
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }
+toml = "0.8"
 
 [lints]
 workspace = true

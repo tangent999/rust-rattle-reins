@@ -79,14 +79,15 @@ fn sum_with_contracts(data: &[u8]) -> u64 {
     let mut acc: u64 = 0;
     let mut processed: usize = 0;
 
-    for chunk in data.chunks_exact(8) {
+    let (chunks, remainder) = data.as_chunks::<8>();
+    for chunk in chunks {
         for &b in chunk {
             acc = acc.wrapping_mul(31).wrapping_add(u64::from(b));
         }
         processed = processed.saturating_add(8);
         invariant!(processed <= data.len());
     }
-    for &b in data.chunks_exact(8).remainder() {
+    for &b in remainder {
         acc = acc.wrapping_mul(31).wrapping_add(u64::from(b));
         processed = processed.saturating_add(1);
     }
@@ -99,12 +100,13 @@ fn sum_with_contracts(data: &[u8]) -> u64 {
 #[inline(never)]
 fn sum_raw_no_contracts(data: &[u8]) -> u64 {
     let mut acc: u64 = 0;
-    for chunk in data.chunks_exact(8) {
+    let (chunks, remainder) = data.as_chunks::<8>();
+    for chunk in chunks {
         for &b in chunk {
             acc = acc.wrapping_mul(31).wrapping_add(u64::from(b));
         }
     }
-    for &b in data.chunks_exact(8).remainder() {
+    for &b in remainder {
         acc = acc.wrapping_mul(31).wrapping_add(u64::from(b));
     }
     acc
@@ -172,7 +174,9 @@ fn run() -> Result<(), String> {
         let t1 = Instant::now();
         for _ in 0..iters {
             let dec = decode_oracle(black_box(&encoded), DEFAULT_MAX_OUTPUT);
-            let _ = black_box(dec);
+            if black_box(dec).is_err() {
+                return Err(format!("Oracle decode benchmark failed on {name}"));
+            }
         }
         let oracle_secs = t1.elapsed().as_secs_f64();
 
@@ -180,7 +184,9 @@ fn run() -> Result<(), String> {
         let t2 = Instant::now();
         for _ in 0..iters {
             let dec = decode_fast(black_box(&encoded), DEFAULT_MAX_OUTPUT);
-            let _ = black_box(dec);
+            if black_box(dec).is_err() {
+                return Err(format!("Fast decode benchmark failed on {name}"));
+            }
         }
         let fast_secs = t2.elapsed().as_secs_f64();
 

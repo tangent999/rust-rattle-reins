@@ -31,15 +31,11 @@ fn release_smoke_codec_and_frame_pipeline() {
     assert_eq!(decompressed.as_deref(), Ok(payload.as_slice()));
 
     let mut frame = FrameBuilder::new(compressed.len());
-    if let Some(non_empty) = NonEmptySlice::new(&compressed) {
-        frame.push_non_empty(non_empty);
-    }
-    let sealed = frame.seal();
-    assert!(sealed.is_some());
-    if let Some(sealed_frame) = sealed {
-        let verified = FrameBuilder::<Sealed>::verify_wire(sealed_frame.as_bytes());
-        assert_eq!(verified, Some(compressed.as_slice()));
-    }
+    let non_empty = NonEmptySlice::new(&compressed).expect("compressed payload must be non-empty");
+    frame.push_non_empty(non_empty);
+    let sealed_frame = frame.seal().expect("frame sealing must succeed");
+    let verified = FrameBuilder::<Sealed>::verify_wire(sealed_frame.as_bytes());
+    assert_eq!(verified, Some(compressed.as_slice()));
 
     assert!(BoundedUsize::<1, 10>::new(0).is_none());
     assert!(BoundedUsize::<1, 10>::new(1).is_some());
@@ -49,4 +45,42 @@ fn release_smoke_codec_and_frame_pipeline() {
         decode_fast(&[0x80, 0x00], 16),
         Err(DecodeError::InvalidDistance)
     );
+}
+
+#[test]
+fn skills_and_templates_stay_in_sync() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("workspace root above tests/regression");
+
+    let pairs = [
+        (
+            "skills/rust-rattle-reins/SKILL.md",
+            "crates/cargo-reins/templates/SKILL.md",
+        ),
+        (
+            "skills/rust-rattle-reins/references/lint-cheatsheet.md",
+            "crates/cargo-reins/templates/lint-cheatsheet.md",
+        ),
+        (
+            "skills/rust-rattle-reins/references/workflow.md",
+            "crates/cargo-reins/templates/workflow.md",
+        ),
+        ("clippy.toml", "crates/cargo-reins/templates/clippy.toml"),
+    ];
+
+    for (canonical, template) in pairs {
+        let a = std::fs::read_to_string(root.join(canonical))
+            .expect("read canonical file")
+            .replace("\r\n", "\n");
+        let b = std::fs::read_to_string(root.join(template))
+            .expect("read template file")
+            .replace("\r\n", "\n");
+        assert_eq!(
+            a, b,
+            "template drift detected: `{template}` diverged from `{canonical}`"
+        );
+    }
 }

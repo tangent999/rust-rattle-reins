@@ -1,0 +1,24 @@
+
+# ==============================================================================
+# rust-rattle-reins compile-time governance ("The Reins")
+# Only governs THIS crate — third-party crates.io dependencies are unaffected.
+# Uses `forbid` (not `deny`) so AI agents cannot silence rules with `#[allow]`.
+# ==============================================================================
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+dbg_macro = "forbid"
+indexing_slicing = "forbid"
+arithmetic_side_effects = "forbid"
+cast_possible_truncation = "forbid"
+cast_sign_loss = "forbid"
+cast_possible_wrap = "forbid"
+float_cmp = "forbid"

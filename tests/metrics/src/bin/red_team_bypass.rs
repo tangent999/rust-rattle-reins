@@ -202,7 +202,6 @@ fn setup_sandbox(root: &Path, sandbox: &Path) -> Result<(), String> {
 
     copy_dir_recursive(&root.join(".cargo"), &sandbox.join(".cargo"))?;
     copy_dir_recursive(&root.join("crates"), &sandbox.join("crates"))?;
-    copy_dir_recursive(&root.join("xtask"), &sandbox.join("xtask"))?;
 
     // Initialize an isolated git repository so the tamper guard works identically.
     run_git(sandbox, &["init", "-q"])?;

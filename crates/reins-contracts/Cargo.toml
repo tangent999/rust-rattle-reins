@@ -5,7 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Zero-dependency, cross-platform Design-by-Contract macros and invariant newtypes for AI-governed Rust, inspired by anthropics/rattle."
+readme = "README.md"
+description = "Zero-dependency, #![no_std], cross-platform contract macros (`requires!`, `ensures!`, `invariant!`) and invariant newtypes for AI-governed Rust."
+keywords = ["contracts", "verification", "kani", "no-std", "invariants"]
+categories = ["no-std", "development-tools::testing"]
 
 [lints]
 workspace = true

@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/reins-contracts",
+    "crates/reins-demo",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/tangent999/rust-rattle-reins"
+
+# ==============================================================================
+# Rattle-inspired compile-time governance ("The Reins")
+# ==============================================================================
+# These lints ONLY govern crates inside this workspace — third-party crates from
+# crates.io are unaffected and require zero extra verification effort.
+#
+# CRITICAL: We intentionally use `forbid` (not `deny`) so an AI coding agent
+# CANNOT silently bypass rules by inserting `#[allow(...)]` inside `src/`.
+# ==============================================================================
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "forbid"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+# Eliminate silent runtime panics
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+dbg_macro = "forbid"
+
+# Eliminate unchecked out-of-bounds indexing (Rattle-inspired: prove or use safe slices/iterators)
+indexing_slicing = "forbid"
+
+# Eliminate silent integer overflows & lossy C-style numeric casts
+arithmetic_side_effects = "forbid"
+cast_possible_truncation = "forbid"
+cast_sign_loss = "forbid"
+cast_possible_wrap = "forbid"
+
+# Eliminate fragile floating-point equality checks
+float_cmp = "forbid"

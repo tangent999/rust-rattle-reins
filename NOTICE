@@ -1,0 +1,42 @@
+rust-rattle-reins
+Copyright 2026 tangent999 and contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+================================================================================
+Upstream Conceptual & Architectural Attribution
+================================================================================
+
+This project is an independent, standard-Rust engineering framework inspired by
+the formal verification philosophy, threat model, and AI-assisted workflow of:
+
+  Rattle (https://github.com/anthropics/rattle)
+  Copyright 2026 Anthropic PBC
+  Licensed under the Apache License, Version 2.0
+
+Specifically, the following ideas and structural patterns in `rust-rattle-reins`
+are adapted from `anthropics/rattle` (without copying Rattle's compiler, AnTT
+proof assistant, or x86-64 Linux machine model):
+
+1. Threat-model-driven AI governance ("trusting output without trusting a
+   careless or shortcut-seeking author"), adapted from:
+   - `rattle/docs/THREAT_MODEL.md`
+   - `skills/rattle/SKILL.md`
+
+2. Specification-first development ("Plain Oracle + Fast Implementation" and
+   "Untrusted Heuristics + Narrow Validated Emitter"), adapted from:
+   - `rattle/examples/zlib/README.md`
+   - `rattle/examples/ray_tracer/README.md`
+   - `skills/rattle/references/large.md`
+
+3. Compile-time elimination of silent overflows, unchecked indexing, and implicit
+   invalid states (using Rust's `forbid` lints, contract macros, invariant
+   newtypes, and typestate as portable standard-Rust counterparts to Rattle's
+   proof obligations, `ghost` invariants, and linear types), inspired by:
+   - `rattle/docs/GUIDE.md`
+
+4. Agent documentation conventions (`AGENTS.md`, `CLAUDE.md`, and Agent Skills
+   layout under `skills/`), inspired by:
+   - `AGENTS.md`, `CLAUDE.md`, and `skills/rattle/` in `anthropics/rattle`.
+
+This project is NOT affiliated with, endorsed by, or maintained by Anthropic PBC.

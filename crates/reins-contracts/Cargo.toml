@@ -1,0 +1,11 @@
+[package]
+name = "reins-contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Zero-dependency, cross-platform Design-by-Contract macros and invariant newtypes for AI-governed Rust, inspired by anthropics/rattle."
+
+[lints]
+workspace = true

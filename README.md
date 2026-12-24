@@ -61,7 +61,7 @@ When AI coding agents write high-performance Rust in a normal Cargo project, the
 | [`reins.lock`](reins.lock) | Human-owned SHA-256 lockfile for all protected files + baseline test inventory |
 | [`THREAT_MODEL.md`](THREAT_MODEL.md) | Honest adversary model, L0 guarantees, known limitations, TCB & GitHub Branch Protection checklist |
 | [`.github/CODEOWNERS`](.github/CODEOWNERS) | Requires human approval on manifests, lockfile, specs, clippy/CI configs, and governance crates |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Cross-platform CI (`--ci --base` strict PR guard, MSRV `1.88.0`, live red-team regression) |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Cross-platform CI (`--ci` verification, protected-file diff summary, MSRV `1.88.0`, live benchmarks & red-team suite) |
 | [`.cargo/config.toml`](.cargo/config.toml) | Registers cross-platform `cargo reins` command alias |
 | [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) | Universal hard rules for AI coding assistants |
 | [`skills/rust-rattle-reins/SKILL.md`](skills/rust-rattle-reins/SKILL.md) | Drop-in Agent Skill ([`workflow.md`](skills/rust-rattle-reins/references/workflow.md), [`lint-cheatsheet.md`](skills/rust-rattle-reins/references/lint-cheatsheet.md)) |

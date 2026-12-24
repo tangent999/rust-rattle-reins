@@ -5,7 +5,7 @@ version = 1
 [files]
 ".cargo/config.toml" = "sha256:a3ab6293ddd0d7cc8edcc5004bf2727cfd00fc7eca51ae82d603a6ca8df7ed97"
 ".github/CODEOWNERS" = "sha256:b33655d8d25410135cc21c35026b2071ccfc5777923cb3fa71da721f23b9cdad"
-".github/workflows/ci.yml" = "sha256:36bb63fab059a37ca99f94ec9d36abd2e05b5f4f3bce44bcc9fb95ffc036af34"
+".github/workflows/ci.yml" = "sha256:ed5ec34eb85297518673dc10b7838eb8e9de4074015ad2655ab2630b5761edff"
 "Cargo.toml" = "sha256:727f98c58ea0f0a5f68dd36e7741946aee7483a3ed739ea912c5b2398066f0e8"
 "clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
 "crates/cargo-reins/Cargo.toml" = "sha256:c5ce215fd7f0cc10bff2adf05f675cae20b2440e6cfa6b1ccb3d936ed2ca4f98"

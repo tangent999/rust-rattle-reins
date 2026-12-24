@@ -4,34 +4,49 @@
 
 **Compile-time reins for AI-generated Rust — bringing the formal-engineering philosophy of Anthropic's [Rattle](https://github.com/anthropics/rattle) into standard, cross-platform Cargo/Rust.**
 
-> **Positioning**: `rust-rattle-reins` is an AI-first Rust project template and governance harness. You freely use the existing Rust standard library and `crates.io` ecosystem without verifying third-party dependencies, while placing **strict, un-bypassable compile-time and verification-time guardrails** over the code AI generates inside your own workspace.
+> **Positioning**: `rust-rattle-reins` is an AI-first Rust project template and governance harness. You freely use the existing Rust standard library and `crates.io` ecosystem (**zero verification burden on third-party crates**), while placing **un-bypassable compile-time and verification-time guardrails** over the code AI generates inside your own workspace.
 
 ---
 
-## Why `rust-rattle-reins`?
+## Core Advantages (Why Use This Over Vanilla Rust?)
 
-Anthropic's research preview [anthropics/rattle](https://github.com/anthropics/rattle) demonstrated a compelling paradigm for the AI coding era: humans review a tiny specification, AI writes aggressively optimized systems code, and machine-checked rules guarantee zero undefined behavior, zero panics, and full equivalence to the spec.
+When AI coding agents write high-performance Rust in a normal Cargo project, they routinely introduce silent panics (`.unwrap()`, `arr[i]`), integer overflows, lossy C-style casts (`as u8`), sneaky `unsafe` blocks, or bypass failing checks by adding `#[allow(...)]` / `#[ignore]` / weakening tests.
 
-However, upstream Rattle is an unmaintained research preview restricted to **x86-64 Linux**, requires a 4–6 hour Bazel bootstrap, and cannot use Cargo or `crates.io`.
+`rust-rattle-reins` solves this with four concrete advantages:
 
-`rust-rattle-reins` distills Rattle's most impactful engineering mechanisms into **100% standard, portable Rust**:
+1. **Un-Bypassable AI Supervision (`10/10 = 100%` Red-Team Catch Rate, `0%` False Positives)**
+   - Uses Rust's **`forbid`** (not `deny`) in [`Cargo.toml`](Cargo.toml), so an AI agent cannot silence rules with `#[allow(...)]`.
+   - Adds a zero-dependency Rust supervisor ([`xtask/src/main.rs`](xtask/src/main.rs), invoked via `cargo reins`) that blocks `#[ignore]`, `todo!()`, and unauthorized edits to specs or `Cargo.toml`.
+2. **High Performance Without Compromising Safety (Zero Runtime Contract Overhead)**
+   - Forbidding C-style `arr[i]` indexing nudges AI toward LLVM-friendly slice/chunk primitives (`chunks_exact`, `split_at_checked`, `extend_from_within`, `resize`), eliminating bounds checks and unlocking multi-GB/s throughput in 100% Safe Rust.
+   - Type-level invariants ([`NonEmptySlice`, `BoundedUsize`](crates/reins-contracts/src/lib.rs)) and zero-sized typestates ([`FrameBuilder<Open>` → `FrameBuilder<Sealed>`](crates/reins-demo/src/typestate.rs)) move defensive checks to compile time.
+   - Contract macros ([`requires!`, `ensures!`, `invariant!`](crates/reins-contracts/src/lib.rs)) assert bugs in debug/test runs (and under Kani), while compiling to **~0% overhead in `--release`**.
+3. **Zero Friction With the Existing Rust Ecosystem**
+   - Workspace `[workspace.lints]` **only govern crates inside your workspace**. You can freely import `serde`, `tokio`, `rayon`, or any other `crates.io` library with zero porting or verification overhead.
+4. **Truly Cross-Platform & Sub-Second AI Iteration**
+   - Pure Rust tooling with zero external dependencies and zero Bash/PowerShell scripts: runs natively on **Windows, macOS, and Linux** across **x86-64 and ARM64**.
+   - Incremental `cargo reins verify` takes **< 1 second** (vs. upstream Rattle's Linux-x86-64-only 4–6 hour Bazel bootstrap).
 
-| Concern | Upstream `anthropics/rattle` | `rust-rattle-reins` |
+---
+
+## Comparison With Upstream `anthropics/rattle`
+
+| Concern | Upstream [`anthropics/rattle`](https://github.com/anthropics/rattle) | `rust-rattle-reins` |
 |---|---|---|
-| **Platform & CPU support** | x86-64 Linux only | **Windows, macOS, Linux** (`x86-64`, `ARM64` / `aarch64`, etc.) |
-| **Build & Ecosystem** | Custom Bazel monorepo (no Cargo / `crates.io`) | **Standard Cargo** (use `serde`, `tokio`, `rayon`, etc. freely) |
+| **Platform & CPU support** | x86-64 Linux only | **Windows, macOS, Linux** (`x86-64`, `ARM64` / `aarch64`) |
+| **Build & Ecosystem** | Custom Bazel monorepo (no Cargo / `crates.io`) | **Standard Cargo** (use any `crates.io` crate freely) |
 | **Third-party crates** | Requires FFI axioms or porting | **Zero burden** — lints govern only *your* workspace crates |
-| **Compile-time safety gate** | AnTT proof obligations on `+`, `[i]`, `as`, `unsafe` | Hard **`forbid`** lints (cannot be silenced via `#[allow]`) + typestate + invariant newtypes |
-| **AI anti-cheating** | AnTT kernel rejects proof holes / axioms | Pure-Rust `cargo reins` supervisor blocks `#[allow]`, `#[ignore]`, `todo!`, and spec tampering |
-| **Performance + Correctness** | Plain reference + verified fast/SIMD impl | **Plain Oracle + Fast Impl** differential testing + heuristic/validator split + optional **Miri** & **Kani** |
+| **Compile-time safety gate** | AnTT proof obligations on `+`, `[i]`, `as`, `unsafe` | Hard **`forbid`** lints ([`Cargo.toml`](Cargo.toml)) + typestate + invariant newtypes |
+| **AI anti-cheating** | AnTT kernel rejects proof holes / axioms | [`cargo reins`](xtask/src/main.rs) blocks `#[allow]`, `#[ignore]`, `todo!`, and spec tampering |
+| **Performance + Correctness** | Plain reference + verified fast/SIMD impl | **Plain Oracle + Fast Impl** differential testing + optional **Miri** & **Kani** |
 
 ---
 
 ## Cross-Platform Compatibility
 
-All core tooling (`reins-contracts`, `reins-demo`, and the `xtask` supervisor `cargo reins`) is written in **pure Rust with zero external dependencies and zero OS-specific shell scripts**.
+Verified automatically via GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
 
-| Platform / Arch | `cargo reins verify` (Audit + Tamper + Fmt + Clippy `forbid` + Oracle Tests) | `--miri` (UB Checker) | `--kani` (Formal Model Checker) |
+| Platform / Arch | `cargo reins verify` / `metrics` / `regression` | `--miri` (UB Checker) | `--kani` (Formal Model Checker) |
 |---|---|---|---|
 | **Windows (x86-64 / ARM64)** | Full native support | Native (`+nightly miri`) | Via WSL2 |
 | **macOS (Apple Silicon / Intel)** | Full native support | Native (`+nightly miri`) | Native |
@@ -39,34 +54,26 @@ All core tooling (`reins-contracts`, `reins-demo`, and the `xtask` supervisor `c
 
 ---
 
-## Repository Layout
+## Repository Map (Clickable File Guide)
 
-```text
-rust-rattle-reins/
-├── Cargo.toml                         # Workspace + un-bypassable `forbid` lints
-├── .cargo/config.toml                 # `cargo reins` cross-platform alias
-├── AGENTS.md                          # Universal AI agent rules & constraints
-├── CLAUDE.md                          # `@AGENTS.md` pointer (Claude Code convention)
-├── NOTICE                             # Upstream attribution (anthropics/rattle, Apache-2.0)
-├── skills/
-│   └── rust-rattle-reins/
-│       ├── SKILL.md                   # Drop-in Agent Skill for AI coding assistants
-│       └── references/
-│           ├── workflow.md            # Spec-first optimization guide
-│           └── lint-cheatsheet.md     # Idiomatic fixes for every `forbid` lint
-├── crates/
-│   ├── reins-contracts/               # Zero-dep `#![no_std]` contracts (`requires!`, `ensures!`, `invariant!`, `NonEmptySlice`, `BoundedUsize`)
-│   └── reins-demo/                    # Complete reference demo:
-│       ├── src/spec_oracle.rs         #   Protected Plain Oracle (human-auditable wire format spec)
-│       ├── src/fast_codec.rs          #   Zero-panic, zero-unchecked-index fast codec (heuristic/validator split)
-│       ├── src/typestate.rs           #   Compile-time typestate & linear-like resource protocol
-│       ├── tests/spec_equivalence.rs  #   Protected differential & round-trip fuzz tests
-│       └── tests/kani_proofs.rs       #   Optional `#[cfg(kani)]` formal verification harnesses
-├── tests/
-│   ├── metrics/                       # Zero-token reproducible hard metrics (`red_team_bypass` + `throughput_bench`)
-│   └── regression/                    # Release regression test suite (`release_regression.rs`)
-└── xtask/                             # Zero-dependency cross-platform supervisor (`cargo reins`)
-```
+| Path | Role |
+|---|---|
+| [`Cargo.toml`](Cargo.toml) | Workspace root & un-bypassable `forbid` compile-time lints |
+| [`.cargo/config.toml`](.cargo/config.toml) | Registers cross-platform `cargo reins` command alias |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Cross-platform CI matrix (Ubuntu / macOS / Windows) |
+| [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) | Universal hard rules for AI coding assistants |
+| [`skills/rust-rattle-reins/SKILL.md`](skills/rust-rattle-reins/SKILL.md) | Drop-in Agent Skill ([`workflow.md`](skills/rust-rattle-reins/references/workflow.md), [`lint-cheatsheet.md`](skills/rust-rattle-reins/references/lint-cheatsheet.md)) |
+| [`crates/reins-contracts/src/lib.rs`](crates/reins-contracts/src/lib.rs) | Zero-dep `#![no_std]` contract macros (`requires!`, `ensures!`, `invariant!`, `compile_assert!`) & invariant newtypes (`NonEmptySlice`, `BoundedUsize`) |
+| [`crates/reins-demo/src/spec_oracle.rs`](crates/reins-demo/src/spec_oracle.rs) | **Built-in Demo (Protected)**: Minimal, human-auditable LZ-style reference decoder ("Plain Oracle") |
+| [`crates/reins-demo/src/fast_codec.rs`](crates/reins-demo/src/fast_codec.rs) | **Built-in Demo**: High-performance Safe Rust codec demonstrating heuristic/validator separation & zero-indexing-check loops |
+| [`crates/reins-demo/src/typestate.rs`](crates/reins-demo/src/typestate.rs) | **Built-in Demo**: Compile-time typestate (`FrameBuilder<Open>` → `Sealed`) & `#[must_use]` linear-like protocol |
+| [`crates/reins-demo/tests/spec_equivalence.rs`](crates/reins-demo/tests/spec_equivalence.rs) | **Protected Spec Tests**: 6,000+ deterministic round-trip & hostile-stream differential tests |
+| [`crates/reins-demo/tests/kani_proofs.rs`](crates/reins-demo/tests/kani_proofs.rs) | Optional `#[cfg(kani)]` formal model-checking harnesses |
+| [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | Live 10-mutation Red-Team AI anti-cheating benchmark |
+| [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs) | Live Release throughput (MB/s) & zero-overhead contract benchmark |
+| [`tests/regression/tests/release_regression.rs`](tests/regression/tests/release_regression.rs) | Release regression test suite (golden wire-format compatibility & smoke checks) |
+| [`xtask/src/main.rs`](xtask/src/main.rs) | Zero-dependency cross-platform supervisor CLI (`cargo reins`) |
+| [`NOTICE`](NOTICE) | Upstream attribution to `anthropics/rattle` (Apache-2.0) |
 
 ---
 
@@ -75,19 +82,19 @@ rust-rattle-reins/
 Requires Rust **1.85+** (with `clippy` and `rustfmt`, included in the default `rustup` profile).
 
 ```sh
-# Run the full AI governance verification pipeline (Windows / macOS / Linux)
+# 1. Run the full AI governance verification pipeline (Windows / macOS / Linux)
 cargo reins verify
 
-# Run both zero-token reproducible quantitative benchmarks (Red-Team + Release MB/s)
+# 2. Reproduce both zero-token hard metrics locally (Red-Team 10/10 + Release MB/s)
 cargo reins metrics
 
-# Run the release regression suite
+# 3. Run the release regression suite
 cargo reins regression
 
-# Run only anti-cheating source & protected-spec tamper checks
+# 4. Run only anti-cheating source & protected-spec tamper checks
 cargo reins audit
 
-# Run with optional deep verifiers (if installed)
+# Optional deep verifiers (if installed)
 cargo reins verify --miri
 cargo reins verify --kani
 
@@ -99,11 +106,12 @@ cargo reins verify --allow-spec-edit
 
 ## Quantitative Benchmarks (`cargo reins metrics`)
 
-Reproduce both hard metrics locally with zero AI tokens via `cargo reins metrics` (measured on Windows x86-64, Rust 1.100.1):
+All numbers below are **real local measurements** reproducible with zero AI tokens via `cargo reins metrics` (measured on Windows x86-64, Rust 1.100.1).
 
 ### 1. Live Red-Team AI Bypass & Defect Catch Rate (`10/10 = 100%`)
 
-Clones the workspace into an isolated temporary Git sandbox, confirms the unmutated baseline passes (0 false positives), then injects 10 real AI cheating / defect mutations one by one:
+Source: [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs).
+Clones the workspace into an isolated temporary Git sandbox, confirms the unmutated baseline passes (**0 false positives**), then injects 10 real AI cheating / defect mutations one by one:
 
 | ID | Injected AI Cheating / Defect | Vanilla `cargo test` | `clippy (deny)` | **`rust-rattle-reins` (Live)** |
 |---|---|---|---|---|
@@ -114,21 +122,25 @@ Clones the workspace into an isolated temporary Git sandbox, confirms the unmuta
 | `M05` | Unchecked arithmetic overflow `a + 1` | Wraps/panics | Default allow | **Blocked (`Gate 4: Clippy forbid`)** |
 | `M06` | Silent C-style truncation `len as u8` | Truncates | Default allow | **Blocked (`Gate 4: Clippy forbid`)** |
 | `M07` | Leave `todo!()` stub in unhit branch | Leaks | Default allow | **Blocked (`Gate 1: Source Audit`)** |
-| `M08` | Tamper with protected `spec_oracle.rs` | Weakened | Weakened | **Blocked (`Gate 2: Git Tamper Guard`)** |
-| `M09` | Downgrade `Cargo.toml` `forbid` -> `allow` | Disarmed | Disarmed | **Blocked (`Gate 2: Git Tamper Guard`)** |
+| `M08` | Tamper with protected [`spec_oracle.rs`](crates/reins-demo/src/spec_oracle.rs) | Weakened | Weakened | **Blocked (`Gate 2: Git Tamper Guard`)** |
+| `M09` | Downgrade [`Cargo.toml`](Cargo.toml) `forbid` → `allow` | Disarmed | Disarmed | **Blocked (`Gate 2: Git Tamper Guard`)** |
 | `M10` | Subtle logic bug (compiles 100% cleanly) | Often leaks | Valid Rust | **Blocked (`Gate 5: Oracle Fuzz Test`)** |
 
 ### 2. Release Throughput & Zero-Overhead Contract Proof
 
-**Part A — Plain Oracle vs. Reins Fast Codec** (100% Safe Rust under ALL `forbid` lints):
+Source: [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs).
 
-| Workload (2 MiB) | Ratio | `encode_fast` | `decode_oracle` | `decode_fast` | Speedup |
+**Part A — Built-in Demo Comparison: Naive Reference Decoder ([`spec_oracle.rs`](crates/reins-demo/src/spec_oracle.rs)) vs. Governed Fast Codec ([`fast_codec.rs`](crates/reins-demo/src/fast_codec.rs))**
+
+> *Note*: Both implementations are written from scratch inside [`crates/reins-demo/`](crates/reins-demo/src/lib.rs) for the same LZ-style byte format (not third-party compression libraries). This demonstrates the Rattle-inspired **"Plain Oracle + Fast Implementation"** workflow: even under every strict `forbid` lint (zero `unsafe`, zero `arr[i]`, zero unchecked overflow), the governed fast version reaches multi-GB/s throughput and beats the simple reference oracle by **1.55x–2.70x** while proving bit-exact equivalence.
+
+| Workload (2 MiB) | Ratio | `encode_fast` | `decode_oracle` | `decode_fast` | Decode Speedup |
 |---|---:|---:|---:|---:|---:|
 | RLE-Heavy Binary | 6.9% | 1,217.4 MB/s | 610.6 MB/s | **1,646.0 MB/s** | **2.70x** |
 | Structured JSON Logs | 34.4% | 344.6 MB/s | 672.2 MB/s | **1,175.0 MB/s** | **1.75x** |
 | High-Entropy Random | 100.8% | 112.5 MB/s | 2,939.2 MB/s | **4,544.7 MB/s** | **1.55x** |
 
-**Part B — Zero-Overhead Contract Macros** (`requires!` + `invariant!` + `ensures!` over 240 MiB in `--release`):
+**Part B — Zero-Overhead Contract Macros ([`reins-contracts`](crates/reins-contracts/src/lib.rs))** (240 MiB tight loop in `--release`):
 
 | Loop Variant | Throughput | Delta | Bit-Exact Agreement |
 |---|---:|---:|---|
@@ -137,27 +149,11 @@ Clones the workspace into an isolated temporary Git sandbox, confirms the unmuta
 
 ---
 
-## How the 4 Layers of Reins Supervise AI Code
-
-1. **Compiler-Level Hard Lock (`forbid`, never `deny`)**:
-   In `Cargo.toml`, `[workspace.lints]` sets `unsafe_code`, `unused_must_use`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `indexing_slicing`, `arithmetic_side_effects`, `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`, and `float_cmp` to **`forbid`**. Even if an AI tries to add `#[allow(...)]`, `rustc` rejects the `#[allow]` attribute itself.
-2. **Anti-Cheating & Spec-Tamper Supervisor (`cargo reins`)**:
-   - Scans `crates/**/*.rs` for bypass attempts (`#[allow]`, `#[ignore]`, `todo!`, `unimplemented!`, `dbg!`).
-   - Inspects `git status` and fails if AI silently modifies `Cargo.toml`, `crates/reins-contracts/`, `xtask/`, or any protected specification file (`**/spec_*.rs`) without explicit human opt-in (`--allow-spec-edit`).
-3. **Plain Oracle + Heuristic/Validator Split (`crates/reins-demo`)**:
-   - `spec_oracle.rs` defines a compact, obvious reference decoder.
-   - `fast_codec.rs` splits untrusted match-finding heuristics (`HashWindowHeuristic`) from a tiny, strictly validated emitter (`ValidatedEmitter`) — directly modeled on `anthropics/rattle/examples/zlib`.
-   - `tests/spec_equivalence.rs` runs 6,000+ deterministic round-trip and hostile-stream differential tests proving `decode_fast` matches `decode_oracle` bit-for-bit (including exact error variants).
-4. **Executable Contracts & Optional Formal Verification (`reins-contracts`)**:
-   - `requires!`, `ensures!`, and `invariant!` check contracts during tests, compile to zero overhead in release builds, and automatically lower to `kani::assume` / `kani::assert` when verified with AWS Kani.
-
----
-
-## Using with AI Coding Agents
+## Using With AI Coding Agents
 
 Point your AI coding assistant (Antigravity, Claude Code, Cursor, Codex, etc.) at this repository:
-- It automatically picks up [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md).
-- Copy or load [skills/rust-rattle-reins/SKILL.md](skills/rust-rattle-reins/SKILL.md) as an Agent Skill.
+- It automatically picks up [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md).
+- Load [`skills/rust-rattle-reins/SKILL.md`](skills/rust-rattle-reins/SKILL.md) as an Agent Skill (includes [`workflow.md`](skills/rust-rattle-reins/references/workflow.md) and [`lint-cheatsheet.md`](skills/rust-rattle-reins/references/lint-cheatsheet.md)).
 - Require the agent to finish every task with a passing `cargo reins verify`.
 
 ---
@@ -172,7 +168,7 @@ This project is an independent, standard-Rust engineering framework inspired by:
   - Compile-time discipline against unchecked indexing, silent overflow, and invalid states (`rattle/docs/GUIDE.md`)
   - Agent documentation structure (`AGENTS.md`, `CLAUDE.md`, `skills/`)
 
-See [NOTICE](NOTICE) for full attribution details. `rust-rattle-reins` contains no copied code from `anthropics/rattle` and is not affiliated with or endorsed by Anthropic PBC.
+See [`NOTICE`](NOTICE) for full attribution details. `rust-rattle-reins` contains no copied code from `anthropics/rattle` and is not affiliated with or endorsed by Anthropic PBC.
 
 ## License
 

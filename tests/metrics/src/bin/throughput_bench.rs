@@ -13,7 +13,8 @@ use std::hint::black_box;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use reins_contracts::{ensures, invariant, requires};
+use reins_contracts::invariant;
+use reins_contracts::reins;
 use reins_demo::fast_codec::{decode_fast, encode_fast};
 use reins_demo::spec_oracle::{DEFAULT_MAX_OUTPUT, decode_oracle};
 use reins_metrics::SplitMix64;
@@ -72,10 +73,11 @@ fn mib_per_sec(bytes: usize, iters: usize, secs: f64) -> f64 {
     if secs > 0.0 { mib / secs } else { 0.0 }
 }
 
-/// Hot accumulation kernel WITH `requires!`, `invariant!`, and `ensures!`.
+/// Hot accumulation kernel WITH `#[reins::requires]`, `invariant!`, and `#[reins::ensures]`.
 #[inline(never)]
+#[reins::requires(!data.is_empty())]
+#[reins::ensures(|_ret| !data.is_empty())]
 fn sum_with_contracts(data: &[u8]) -> u64 {
-    requires!(!data.is_empty());
     let mut acc: u64 = 0;
     let mut processed: usize = 0;
 
@@ -92,7 +94,7 @@ fn sum_with_contracts(data: &[u8]) -> u64 {
         processed = processed.saturating_add(1);
     }
 
-    ensures!(processed == data.len());
+    invariant!(processed == data.len());
     acc
 }
 

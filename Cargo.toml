@@ -3,13 +3,14 @@ resolver = "2"
 members = [
     "crates/cargo-reins",
     "crates/reins-contracts",
+    "crates/reins-contracts-macros",
     "crates/reins-demo",
     "tests/metrics",
     "tests/regression",
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"

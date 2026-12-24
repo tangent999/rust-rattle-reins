@@ -1,33 +1,80 @@
-//! Zero-dependency, `#![no_std]`, cross-platform contract macros and invariant
-//! newtypes for AI-governed Rust code.
+//! `#![no_std]`, cross-platform contract attributes, loop invariants, and
+//! invariant newtypes for AI-governed Rust code.
 //!
 //! Conceptually inspired by Anthropic's Rattle project
 //! (`https://github.com/anthropics/rattle`, Apache-2.0):
-//! - Function contracts (`requires!`, `ensures!`, `invariant!`) express
-//!   preconditions, postconditions, and loop/state invariants without runtime
-//!   bloat in release builds.
-//! - Invariant newtypes (`NonEmptySlice`, `BoundedUsize`) encode domain
+//! - **Function contract attributes** (`#[requires]`, `#[ensures]`,
+//!   `#[modifies]`): expand to Kani native function contracts
+//!   (`#[kani::requires]`, `#[kani::ensures]`, `#[kani::modifies]`, verified
+//!   via `cargo kani -Z function-contracts`) under `#[cfg(kani)]`, to
+//!   `debug_assert!` across all return paths in debug/test builds, and to
+//!   **zero instructions** in release builds.
+//! - **Loop invariants & compile-time checks** (`invariant!`,
+//!   `compile_assert!`): verify loop/state invariants in debug and Kani runs.
+//! - **Invariant newtypes** (`NonEmptySlice`, `BoundedUsize`): encode domain
 //!   invariants into the Rust type system (mirroring Rattle's `ghost` fields).
-//! - Under `#[cfg(kani)]`, contracts automatically lower to `kani::assume` and
-//!   `kani::assert` for bounded model checking on Linux/macOS/WSL, while
-//!   working natively on Windows/macOS/Linux with `debug_assert!` and `proptest`.
 
 #![no_std]
 
-/// Declares a function precondition (`requires`).
+/// Attribute contract macros (`#[reins::requires]`, `#[reins::ensures]`,
+/// `#[reins::modifies]`) targeting Kani native function contracts
+/// (`-Z function-contracts`) and Rust's experimental `core::contracts`.
 ///
-/// - Under `#[cfg(kani)]`: becomes `kani::assume(cond)` inside the callee body.
-///   **Limitation (addressed in Phase 2):** body-level `kani::assume` does not
-///   assert preconditions at call sites and can mask caller bugs; Phase 2 will
-///   migrate to Kani's native `#[kani::requires]` function contracts.
-/// - Under `#[cfg(debug_assertions)]`: checked with `debug_assert!`.
-/// - In release builds (without Kani): compiles away to zero instructions.
+/// Import either as `use reins_contracts::reins;` (then write
+/// `#[reins::requires(...)]`) or `use reins_contracts::reins::{requires, ensures, modifies};`
+/// (then write `#[requires(...)]`).
+#[cfg(feature = "macros")]
+pub mod reins {
+    pub use reins_contracts_macros::{ensures, modifies, requires};
+}
+
+#[cfg(feature = "macros")]
+pub use reins_contracts_macros::modifies;
+
+/// Internal helper used by `#[requires]` in release mode to ensure contract
+/// expressions still type-check without executing at runtime.
+#[doc(hidden)]
+#[inline(always)]
+pub fn __typecheck_cond<F: FnOnce() -> bool>(_: F) {}
+
+/// Internal helper used by `#[ensures]` in debug/test builds to evaluate the
+/// function body without triggering `clippy::redundant_closure_call`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn __eval_body<T, F: FnOnce() -> T>(body: F) -> T {
+    body()
+}
+
+/// Internal helper used by `#[ensures]` in debug/test builds to evaluate a
+/// postcondition closure on `&T` without triggering `clippy::redundant_closure_call`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn __check_ensures<T, F: FnOnce(&T) -> bool>(result: &T, pred: F) -> bool {
+    pred(result)
+}
+
+/// Deprecated statement-level precondition macro.
+///
+/// Prefer the attribute macro `#[reins_contracts::requires(...)]`, which lowers
+/// to Kani's native `#[kani::requires]` function contracts (asserted at call
+/// sites, assumed inside `#[kani::proof_for_contract]`).
+///
+/// **Soundness fix (Phase 2):** Under `#[cfg(kani)]`, this deprecated macro now
+/// expands to `kani::assert` instead of `kani::assume` so it can never silently
+/// mask caller bugs as vacuous proofs.
+#[deprecated(
+    since = "0.2.0",
+    note = "use the attribute macro `#[reins_contracts::reins::requires(...)]` for sound Kani function contracts"
+)]
 #[macro_export]
 macro_rules! requires {
     ($cond:expr $(,)?) => {{
         #[cfg(kani)]
         {
-            kani::assume($cond);
+            kani::assert(
+                $cond,
+                concat!("contract precondition violated: ", stringify!($cond)),
+            );
         }
         #[cfg(all(not(kani), debug_assertions))]
         {
@@ -35,15 +82,16 @@ macro_rules! requires {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            #[inline(always)]
-            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
-            __reins_typecheck_cond(|| $cond);
+            $crate::__typecheck_cond(|| $cond);
         }
     }};
     ($cond:expr, $($msg:tt)+) => {{
         #[cfg(kani)]
         {
-            kani::assume($cond);
+            kani::assert(
+                $cond,
+                concat!("contract precondition violated: ", stringify!($cond)),
+            );
         }
         #[cfg(all(not(kani), debug_assertions))]
         {
@@ -51,24 +99,29 @@ macro_rules! requires {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            #[inline(always)]
-            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
-            __reins_typecheck_cond(|| $cond);
+            $crate::__typecheck_cond(|| $cond);
         }
     }};
 }
 
-/// Declares a function postcondition (`ensures`).
+/// Deprecated statement-level postcondition macro.
 ///
-/// - Under `#[cfg(kani)]`: becomes `kani::assert(cond, ...)` (proved for all inputs).
-/// - Under `#[cfg(debug_assertions)]`: checked with `debug_assert!`.
-/// - In release builds (without Kani): compiles away to zero instructions.
+/// Prefer the attribute macro `#[reins_contracts::ensures(|ret| ...)]`, which
+/// checks every return path in debug/test builds and lowers to Kani's native
+/// `#[kani::ensures]` function contracts under `#[cfg(kani)]`.
+#[deprecated(
+    since = "0.2.0",
+    note = "use the attribute macro `#[reins_contracts::reins::ensures(|ret| ...)]` for sound Kani function contracts"
+)]
 #[macro_export]
 macro_rules! ensures {
     ($cond:expr $(,)?) => {{
         #[cfg(kani)]
         {
-            kani::assert($cond, concat!("contract postcondition violated: ", stringify!($cond)));
+            kani::assert(
+                $cond,
+                concat!("contract postcondition violated: ", stringify!($cond)),
+            );
         }
         #[cfg(all(not(kani), debug_assertions))]
         {
@@ -76,15 +129,16 @@ macro_rules! ensures {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            #[inline(always)]
-            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
-            __reins_typecheck_cond(|| $cond);
+            $crate::__typecheck_cond(|| $cond);
         }
     }};
     ($cond:expr, $($msg:tt)+) => {{
         #[cfg(kani)]
         {
-            kani::assert($cond, concat!("contract postcondition violated: ", stringify!($cond)));
+            kani::assert(
+                $cond,
+                concat!("contract postcondition violated: ", stringify!($cond)),
+            );
         }
         #[cfg(all(not(kani), debug_assertions))]
         {
@@ -92,17 +146,15 @@ macro_rules! ensures {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            #[inline(always)]
-            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
-            __reins_typecheck_cond(|| $cond);
+            $crate::__typecheck_cond(|| $cond);
         }
     }};
 }
 
 /// Declares a loop or state invariant (`invariant`).
 ///
-/// Checked in debug/test runs and verified under `#[cfg(kani)]`, with zero
-/// overhead in release builds.
+/// Checked in debug/test runs and verified via `kani::assert` under
+/// `#[cfg(kani)]`, with zero overhead in release builds.
 #[macro_export]
 macro_rules! invariant {
     ($cond:expr $(,)?) => {{
@@ -116,9 +168,7 @@ macro_rules! invariant {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            #[inline(always)]
-            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
-            __reins_typecheck_cond(|| $cond);
+            $crate::__typecheck_cond(|| $cond);
         }
     }};
     ($cond:expr, $($msg:tt)+) => {{
@@ -132,9 +182,7 @@ macro_rules! invariant {
         }
         #[cfg(all(not(kani), not(debug_assertions)))]
         {
-            #[inline(always)]
-            fn __reins_typecheck_cond<F: FnOnce() -> bool>(_: F) {}
-            __reins_typecheck_cond(|| $cond);
+            $crate::__typecheck_cond(|| $cond);
         }
     }};
 }

@@ -1,4 +1,4 @@
-//! High-performance, AI-governed codec implementation.
+//! High-performance, AI-governed L2 codec implementation.
 //!
 //! Demonstrates three Rattle-inspired patterns in 100% portable, Safe Rust
 //! (works identically on Windows, macOS, and Linux across x86-64 and ARM64):
@@ -11,16 +11,18 @@
 //!      never corrupt output!
 //!    - [`ValidatedEmitter`] is a tiny, narrow state machine that verifies every
 //!      proposed match against the actual input slice before emitting tokens.
-//! 2. **Zero-unchecked-indexing, zero-overflow, zero-panic code**:
+//! 2. **Zero-unchecked-indexing, zero-overflow, zero-panic code with minimal fallbacks**:
 //!    - Passes every workspace `forbid` lint (`unsafe_code`, `indexing_slicing`,
 //!      `arithmetic_side_effects`, `unwrap_used`, `cast_possible_truncation`, etc.).
-//!    - Uses slice splitting (`split_at_checked`, `chunks_exact`) and
-//!      chunked 8-byte comparisons so LLVM generates tight, branch-minimal loops.
-//! 3. **Executable Contracts (`requires!`, `ensures!`, `invariant!`)**:
-//!    - Checked in debug/test runs and verified mathematically under `cargo kani`,
-//!      while compiling away cleanly in release builds.
+//!    - Uses slice combinators (`as_chunks::<8>()`, `chunks`, `split_at_checked`)
+//!      to eliminate unreachable silent fallback branches while keeping tight,
+//!      auto-vectorized loops.
+//! 3. **Kani Native Function Contracts (`#[reins::requires]`, `#[reins::ensures]`)**:
+//!    - Lowered to `#[kani::requires]` / `#[kani::ensures]` under
+//!      `cargo kani -Z function-contracts`, checked on every return path in
+//!      debug/test builds, and compiled to zero instructions in `--release`.
 
-use reins_contracts::{BoundedUsize, ensures, invariant, requires};
+use reins_contracts::{BoundedUsize, invariant, reins};
 
 use crate::spec_oracle::{
     DecodeError, MAX_DISTANCE, MAX_LITERAL_RUN, MAX_MATCH_LEN, MIN_MATCH_LEN,
@@ -55,6 +57,7 @@ impl HashWindowHeuristic {
     }
 
     #[inline]
+    #[reins::ensures(|ret| *ret < HASH_TABLE_SIZE)]
     fn hash3(b0: u8, b1: u8, b2: u8) -> usize {
         let mixed = u32::from(b0)
             .wrapping_mul(0x1E35_A7BD)
@@ -95,29 +98,24 @@ impl HashWindowHeuristic {
 }
 
 /// Counts how many leading bytes match between two slices using 8-byte chunks
-/// for high throughput while remaining 100% safe and portable across CPU
-/// architectures (x86-64, ARM64, RISC-V).
+/// for high throughput while remaining 100% safe, portable, and free of dead
+/// silent-fallback branches.
 #[inline]
+#[reins::ensures(|ret| *ret <= a.len() && *ret <= b.len() && *ret <= limit)]
 fn common_prefix_len(a: &[u8], b: &[u8], limit: usize) -> usize {
     let max_n = a.len().min(b.len()).min(limit);
-    let Some(a_slice) = a.get(..max_n) else {
-        return 0;
-    };
-    let Some(b_slice) = b.get(..max_n) else {
-        return 0;
-    };
-
+    let chunk_count = max_n.wrapping_shr(3);
     let mut matched: usize = 0;
-    let (a_chunks, _) = a_slice.as_chunks::<8>();
-    let (b_chunks, _) = b_slice.as_chunks::<8>();
 
-    for (ac, bc) in a_chunks.iter().zip(b_chunks.iter()) {
+    let (a_chunks, _) = a.as_chunks::<8>();
+    let (b_chunks, _) = b.as_chunks::<8>();
+
+    for (ac, bc) in a_chunks.iter().zip(b_chunks.iter()).take(chunk_count) {
         if ac == bc {
             matched = matched.saturating_add(8);
         } else {
             for (&x, &y) in ac.iter().zip(bc.iter()) {
                 if x != y {
-                    ensures!(matched <= max_n);
                     return matched;
                 }
                 matched = matched.saturating_add(1);
@@ -125,16 +123,18 @@ fn common_prefix_len(a: &[u8], b: &[u8], limit: usize) -> usize {
         }
     }
 
-    if let (Some(a_rem), Some(b_rem)) = (a_slice.get(matched..), b_slice.get(matched..)) {
-        for (&x, &y) in a_rem.iter().zip(b_rem.iter()) {
-            if x != y {
-                break;
-            }
-            matched = matched.saturating_add(1);
+    for (&x, &y) in a
+        .iter()
+        .skip(matched)
+        .zip(b.iter().skip(matched))
+        .take(max_n.saturating_sub(matched))
+    {
+        if x != y {
+            break;
         }
+        matched = matched.saturating_add(1);
     }
 
-    ensures!(matched <= max_n);
     matched
 }
 
@@ -153,11 +153,16 @@ struct ValidatedEmitter<'a> {
 
 impl<'a> ValidatedEmitter<'a> {
     fn new(input: &'a [u8]) -> Self {
+        let initial_cap = if input.is_empty() {
+            0
+        } else {
+            input.len().saturating_add(1)
+        };
         Self {
             input,
             pos: 0,
             pending_literals_start: 0,
-            out: Vec::with_capacity(input.len()),
+            out: Vec::with_capacity(initial_cap),
         }
     }
 
@@ -167,42 +172,32 @@ impl<'a> ValidatedEmitter<'a> {
     }
 
     /// Flushes any accumulated literal bytes in chunks of at most `MAX_LITERAL_RUN`.
+    ///
+    /// Uses `slice::chunks(MAX_LITERAL_RUN)` so every yielded chunk has length
+    /// `1..=128`, eliminating unreachable `split_at_checked` and `u8::try_from`
+    /// silent-skip branches.
     fn flush_literals(&mut self) {
-        if self.pending_literals_start >= self.pos {
-            return;
-        }
-        let Some(mut pending) = self.input.get(self.pending_literals_start..self.pos) else {
+        let Some(pending) = self.input.get(self.pending_literals_start..self.pos) else {
             return;
         };
 
-        while !pending.is_empty() {
-            let chunk_len = pending.len().min(MAX_LITERAL_RUN);
-            let Some((chunk, rest)) = pending.split_at_checked(chunk_len) else {
-                break;
-            };
-            // chunk_len is in 1..=128, so (chunk_len - 1) fits safely in u8 (0..=127).
-            if let Some(tag_usize) = chunk_len.checked_sub(1)
-                && let Ok(tag) = u8::try_from(tag_usize)
-            {
-                invariant!(tag < 0x80);
-                self.out.push(tag);
-                self.out.extend_from_slice(chunk);
-            }
-            pending = rest;
+        for chunk in pending.chunks(MAX_LITERAL_RUN) {
+            // `chunk.len()` is guaranteed in `1..=128`, so `chunk.len() - 1` is `0..=127`.
+            let [tag, ..] = chunk.len().saturating_sub(1).to_le_bytes();
+            invariant!(tag < 0x80);
+            self.out.push(tag);
+            self.out.extend_from_slice(chunk);
         }
 
         self.pending_literals_start = self.pos;
-        ensures!(self.pending_literals_start == self.pos);
+        invariant!(self.pending_literals_start == self.pos);
     }
 
     /// Accepts one literal byte and advances `pos` by 1.
     #[inline]
+    #[reins::requires(self.pos < self.input.len())]
     fn emit_literal(&mut self) {
-        requires!(self.pos < self.input.len());
         self.pos = self.pos.saturating_add(1);
-        if self.pos.saturating_sub(self.pending_literals_start) >= MAX_LITERAL_RUN {
-            self.flush_literals();
-        }
     }
 
     /// Validates an untrusted [`MatchProposal`] against actual input bytes.
@@ -217,9 +212,6 @@ impl<'a> ValidatedEmitter<'a> {
             .max_len
             .min(MAX_MATCH_LEN)
             .min(self.input.len().checked_sub(self.pos)?);
-        if limit < MIN_MATCH_LEN {
-            return None;
-        }
 
         // Verify actual byte equality (supports overlapping RLE matches too).
         let matched = if dist.get() >= limit {
@@ -245,21 +237,23 @@ impl<'a> ValidatedEmitter<'a> {
 
         // Validated! Flush pending literals, then emit the 2-byte match token.
         self.flush_literals();
-        let len_code = u8::try_from(valid_len.get().checked_sub(MIN_MATCH_LEN)?).ok()?;
-        let dist_code = u8::try_from(dist.get().checked_sub(1)?).ok()?;
-        self.out.push(0x80 | len_code);
+        let [len_code, ..] = valid_len.get().saturating_sub(MIN_MATCH_LEN).to_le_bytes();
+        let [dist_code, ..] = dist.get().saturating_sub(1).to_le_bytes();
+        invariant!(len_code < 0x80);
+        self.out.push(0x80u8.saturating_add(len_code));
         self.out.push(dist_code);
 
         self.pos = self.pos.checked_add(valid_len.get())?;
         self.pending_literals_start = self.pos;
 
-        ensures!(self.pos <= self.input.len());
+        invariant!(self.pos <= self.input.len());
         Some(valid_len.get())
     }
 
+    #[reins::ensures(|ret| ret.is_empty() == old(self.input.is_empty()))]
     fn finish(mut self) -> Vec<u8> {
         self.flush_literals();
-        ensures!(self.pos == self.input.len());
+        invariant!(self.pos == self.input.len());
         self.out
     }
 }
@@ -268,8 +262,11 @@ impl<'a> ValidatedEmitter<'a> {
 ///
 /// Guarantees:
 /// - Never panics, never overflows, never performs unchecked indexing, zero `unsafe`.
+/// - Empty input produces empty output; non-empty input produces non-empty output
+///   bounded above by `2 * input.len()`.
 /// - Output always decodes back to `input` under [`crate::spec_oracle::decode_oracle`].
 #[must_use]
+#[reins::ensures(|ret| ret.is_empty() == input.is_empty() && ret.len() <= input.len().saturating_mul(2))]
 pub fn encode_fast(input: &[u8]) -> Vec<u8> {
     let mut heuristic = HashWindowHeuristic::new();
     let mut emitter = ValidatedEmitter::new(input);
@@ -289,7 +286,7 @@ pub fn encode_fast(input: &[u8]) -> Vec<u8> {
             {
                 let _: Option<MatchProposal> = heuristic.propose_and_record(input, next_pos);
             }
-            ensures!(matched_len >= MIN_MATCH_LEN);
+            invariant!(matched_len >= MIN_MATCH_LEN);
         } else {
             emitter.emit_literal();
         }
@@ -304,6 +301,10 @@ pub fn encode_fast(input: &[u8]) -> Vec<u8> {
 /// expansion for overlapping matches (like RLE `distance == 1`) instead of
 /// naive byte-by-byte copies, while guaranteeing bit-exact equivalence to the
 /// Plain Oracle on all valid and invalid inputs.
+#[reins::ensures(|ret| match ret {
+    Ok(out) => out.len() <= max_output,
+    Err(_) => true,
+})]
 pub fn decode_fast(stream: &[u8], max_output: usize) -> Result<Vec<u8>, DecodeError> {
     let initial_cap = stream.len().min(max_output);
     let mut out = Vec::with_capacity(initial_cap);
@@ -369,11 +370,112 @@ pub fn decode_fast(stream: &[u8], max_output: usize) -> Result<Vec<u8>, DecodeEr
                 }
             }
 
-            ensures!(out.len() == target_len);
+            invariant!(out.len() == target_len);
             rest = tail;
         }
     }
 
-    ensures!(out.len() <= max_output);
     Ok(out)
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof_for_contract(HashWindowHeuristic::hash3)]
+    fn verify_hash3_contract() {
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let b2: u8 = kani::any();
+        let _: usize = HashWindowHeuristic::hash3(b0, b1, b2);
+    }
+
+    #[kani::proof_for_contract(common_prefix_len)]
+    #[kani::unwind(9)]
+    fn verify_common_prefix_len_contract() {
+        let a: [u8; 9] = kani::any();
+        let b: [u8; 9] = kani::any();
+        let _: usize = common_prefix_len(&a, &b, 9);
+    }
+
+    /// Demonstrates modular verification via `#[kani::stub_verified]`: callers
+    /// of `common_prefix_len` rely on its proven contract instead of re-unrolling
+    /// its loop body.
+    #[kani::proof]
+    #[kani::stub_verified(common_prefix_len)]
+    fn verify_caller_with_stubbed_common_prefix() {
+        let a: [u8; 16] = kani::any();
+        let b: [u8; 16] = kani::any();
+        let limit: usize = kani::any();
+        kani::assume(limit <= 16);
+
+        let matched = common_prefix_len(&a, &b, limit);
+        kani::assert(
+            matched <= limit,
+            "stubbed contract must guarantee bound <= limit",
+        );
+        kani::assert(
+            matched <= a.len(),
+            "stubbed contract must guarantee bound <= a.len()",
+        );
+    }
+
+    #[kani::proof_for_contract(encode_fast)]
+    #[kani::stub_verified(HashWindowHeuristic::hash3)]
+    #[kani::stub_verified(common_prefix_len)]
+    #[kani::unwind(4)]
+    fn verify_encode_fast_contract() {
+        if kani::any() {
+            let _: Vec<u8> = encode_fast(&[]);
+        } else {
+            let two: [u8; 2] = kani::any();
+            let _: Vec<u8> = encode_fast(&two);
+        }
+    }
+
+    #[kani::proof_for_contract(decode_fast)]
+    #[kani::unwind(4)]
+    fn verify_decode_fast_contract() {
+        let [b0, b1, b2]: [u8; 3] = kani::any();
+        match kani::any::<u8>() {
+            0 => {
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&[], 0);
+            }
+            1 => {
+                // Valid 2-byte literal run.
+                let stream = [0x01, b0, b1];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 4);
+            }
+            2 => {
+                // OutputLimitExceeded on literal run.
+                let stream = [0x01, b0, b1];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 1);
+            }
+            3 => {
+                // Truncated literal (UnexpectedEof).
+                let stream = [0x02, b0, b1];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 4);
+            }
+            4 => {
+                // RLE match (distance == 1, match_len == 3 -> out.resize).
+                let stream = [0x00, b0, 0x80, 0x00];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 4);
+            }
+            5 => {
+                // Non-overlapping match (distance == 3 == match_len -> extend_from_within).
+                let stream = [0x02, b0, b1, b2, 0x80, 0x02];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 6);
+            }
+            6 => {
+                // Overlapping match (distance == 2 < match_len == 3 -> doubling loop).
+                let stream = [0x01, b0, b1, 0x80, 0x01];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 5);
+            }
+            _ => {
+                // Invalid back-reference distance (distance == 2 > out.len() == 1).
+                let stream = [0x00, b0, 0x80, 0x01];
+                let _: Result<Vec<u8>, DecodeError> = decode_fast(&stream, 4);
+            }
+        }
+    }
 }

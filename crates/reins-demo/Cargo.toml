@@ -5,10 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Reference demo showing Rattle-inspired AI-governed Rust: Plain Oracle vs Fast implementation, heuristic/validator split, compile-time typestate, and Kani harnesses."
+description = "Reference L2 pilot demo showing Rattle-inspired AI-governed Rust: Plain Oracle vs Fast implementation, heuristic/validator split, compile-time typestate, Bolero property tests, and Kani function-contract proofs."
 
 [dependencies]
 reins-contracts = { path = "../reins-contracts" }
+
+# Bolero 0.13 powers unified property testing, fuzzing, and Kani harnesses on
+# Linux, macOS, and Windows MSVC. On `windows-gnu` (stock rust-mingw without
+# full MSYS2 `as.exe`/`dlltool.exe` for `raw-dylib`), `bolero_properties.rs`
+# falls back to a zero-dep deterministic generator with identical test names.
+[target.'cfg(not(all(target_os = "windows", target_env = "gnu")))'.dev-dependencies]
+bolero = "0.13"
 
 [lints]
 workspace = true

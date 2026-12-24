@@ -1,4 +1,4 @@
-//! `cargo-reins` — Cross-platform AI governance supervisor for Rust.
+//! `cargo-reins` — Cross-platform AI governance & tiered assurance supervisor for Rust.
 //!
 //! Install globally via `cargo install cargo-reins` (or `--git`) and run inside
 //! any Rust project (single-crate or workspace) on Windows, macOS, or Linux:
@@ -6,12 +6,14 @@
 //! - `cargo reins init [--dry-run] [--force]` — Injects `forbid` lints,
 //!   `clippy.toml`, `.reins.toml`, `AGENTS.md`, `CLAUDE.md`, and Agent Skills.
 //! - `cargo reins lock` — Generates/updates `reins.lock` (SHA-256 hashes of all
-//!   protected files + baseline test inventory). Human-owned via `CODEOWNERS`.
-//! - `cargo reins verify [--base <ref>] [--ci] [--allow-spec-edit] [--miri] [--kani]` —
-//!   Runs the full 6-gate supervision pipeline (AST source audit, manifest &
-//!   rustflags guard, lockfile & git tamper guard, fmt, strict clippy, and
-//!   `--include-ignored` tests + test inventory verification).
-//! - `cargo reins audit [--base <ref>] [--ci] [--allow-spec-edit]` — Runs gates 1–3 only.
+//!   protected files + baseline test inventory + baseline Kani harness inventory).
+//! - `cargo reins verify [--base <ref>] [--ci] [--allow-spec-edit] [--coverage] [--mutants] [--miri] [--kani]` —
+//!   Runs the full 6-gate L0 pipeline + L2 static contract/harness coverage audit,
+//!   plus optional L1/L2 dynamic verifiers.
+//! - `cargo reins audit [--base <ref>] [--ci] [--allow-spec-edit]` — Runs gates 1–3 + L2 static audit.
+//! - `cargo reins coverage` — Runs L1 source line/region coverage gate (`cargo-llvm-cov`).
+//! - `cargo reins mutants [--in-diff <file>]` — Runs L1 mutation testing gate (`cargo-mutants`).
+//! - `cargo reins kani` — Runs L2 Kani formal verification (`cargo kani -Z function-contracts`).
 //! - `cargo reins metrics` / `cargo reins regression` — Runs repository benchmarks
 //!   or release regression suites when present.
 
@@ -19,16 +21,22 @@ mod audit;
 mod config;
 mod lock;
 mod manifest;
+mod metrics_l1;
+mod verify_l2;
 
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::audit::run_source_audit;
 use crate::config::{ReinsConfig, WorkspaceInfo, cargo_command, discover_workspace};
-use crate::lock::{LOCK_FILE_NAME, run_tamper_check, verify_test_inventory, write_lockfile};
+use crate::lock::{
+    LOCK_FILE_NAME, run_tamper_check, verify_kani_inventory, verify_test_inventory, write_lockfile,
+};
 use crate::manifest::run_manifest_and_config_guard;
+use crate::metrics_l1::{run_coverage_gate, run_mutants_gate};
+use crate::verify_l2::{run_kani_verification, run_l2_contract_coverage_audit};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -47,10 +55,13 @@ struct Options {
     allow_spec_edit: bool,
     ci_mode: bool,
     base_ref: Option<String>,
+    in_diff: Option<PathBuf>,
     dry_run: bool,
     force: bool,
     run_miri: bool,
     run_kani: bool,
+    run_coverage: bool,
+    run_mutants: bool,
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -95,10 +106,21 @@ fn parse_args() -> Result<Options, String> {
                 }
                 opts.base_ref = Some(value);
             }
+            "--in-diff" => {
+                let value = iter.next().ok_or_else(|| {
+                    String::from("`--in-diff` requires a path to a unified diff file")
+                })?;
+                if value.trim().is_empty() {
+                    return Err(String::from("`--in-diff` path must not be empty"));
+                }
+                opts.in_diff = Some(PathBuf::from(value));
+            }
             "--dry-run" => opts.dry_run = true,
             "--force" => opts.force = true,
             "--miri" => opts.run_miri = true,
             "--kani" => opts.run_kani = true,
+            "--coverage" => opts.run_coverage = true,
+            "--mutants" => opts.run_mutants = true,
             "--version" | "-V" => {
                 opts.command = String::from("version");
             }
@@ -111,6 +133,11 @@ fn parse_args() -> Result<Options, String> {
                         return Err(String::from("`--base=` ref must not be empty"));
                     }
                     opts.base_ref = Some(String::from(val));
+                } else if let Some(val) = other.strip_prefix("--in-diff=") {
+                    if val.trim().is_empty() {
+                        return Err(String::from("`--in-diff=` path must not be empty"));
+                    }
+                    opts.in_diff = Some(PathBuf::from(val));
                 } else {
                     return Err(format!(
                         "Unknown argument: `{other}` (run `cargo reins help`)"
@@ -126,7 +153,7 @@ fn parse_args() -> Result<Options, String> {
 fn print_help() {
     println!(
         "\
-cargo-reins {VERSION} — Cross-platform AI governance supervisor for Rust
+cargo-reins {VERSION} — Cross-platform AI governance & tiered assurance supervisor for Rust
 
 USAGE:
     cargo reins <COMMAND> [FLAGS]
@@ -135,15 +162,19 @@ COMMANDS:
     init          Initialize rust-rattle-reins in the current Rust project:
                     - Appends `forbid` lints to Cargo.toml
                     - Generates clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and Agent Skills
-    lock          Generate/update `{LOCK_FILE_NAME}` (protected-file SHA-256 hashes + test inventory)
-    verify        Run the full 6-gate governance pipeline (default):
-                    1) AST anti-cheating source audit (`syn`)
+    lock          Generate/update `{LOCK_FILE_NAME}` (protected-file hashes, test & Kani harness inventory)
+    verify        Run the full L0/L2 supervision pipeline (default):
+                    1) AST anti-cheating source audit (`syn`, incl. L2 Kani divergence/assume guards)
                     2) Manifest lint-inheritance & ancestor `.cargo/config` guard
                     3) Protected-file lock (`{LOCK_FILE_NAME}`) & Git tamper check
+                    L2) Static contract & `#[kani::proof_for_contract]` coverage check for L2+ crates
                     4) Formatting check (`cargo fmt --all -- --check`)
                     5) Strict compile-time gate (`cargo clippy --all-targets -- -D warnings`)
-                    6) Tests with `--include-ignored` + test inventory verification
-    audit         Run gates 1–3 only (AST source audit, manifest guard, lock/git tamper check)
+                    6) Tests with `--include-ignored` + test & Kani harness inventory verification
+    audit         Run static gates only (AST audit, manifest guard, lock/git check, L2 coverage audit)
+    coverage      Run L1 line/region coverage gate via `cargo-llvm-cov`
+    mutants       Run L1 mutation testing gate via `cargo-mutants`
+    kani          Run L2 Kani formal verification (`cargo kani -Z function-contracts`)
     metrics       Run quantitative benchmarks (when `reins-metrics` exists in workspace)
     regression    Run release regression tests (when `reins-regression` exists in workspace)
     help          Show this help message
@@ -154,8 +185,11 @@ FLAGS:
     --allow-spec-edit   Local human override permitting edits to protected files (rejected in `--ci`)
     --dry-run           Preview `init` changes without writing files
     --force             Overwrite existing template files during `init`
+    --coverage          Also run `cargo-llvm-cov` L1 coverage gate during `verify`
+    --mutants           Also run `cargo-mutants` L1 mutation testing gate during `verify`
+    --in-diff <FILE>    Scope `mutants` to changes in `<FILE>`
     --miri              Also run `cargo +nightly miri test` during `verify`
-    --kani              Also run `cargo kani` during `verify` (Linux/macOS/WSL2)
+    --kani              Also run `cargo kani -Z function-contracts` during `verify` (Linux/macOS/WSL2)
     -V, --version       Print version
 "
     );
@@ -235,18 +269,35 @@ fn run_init(ws: &WorkspaceInfo, opts: &Options) -> Result<(), String> {
         }
     }
 
-    // 2. Generate .reins.toml (relies on `cargo metadata` auto-discovery for scan_dirs
-    //    and built-in mandatory protections for manifests, configs, build.rs, and specs).
+    // 2. Generate .reins.toml with Phase 2 tiered assurance documentation.
     let reins_toml = "\
 # rust-rattle-reins project governance configuration
 # Protected against silent AI modification by `reins.lock` and `.github/CODEOWNERS`.
 #
 # By default, `cargo reins` auto-discovers all workspace members via `cargo metadata`
 # and protects Cargo.toml (root + all members), .reins.toml, reins.lock, clippy.toml,
-# .cargo/config.toml, rust-toolchain.toml, **/build.rs, .github/CODEOWNERS,
-# .github/workflows/, and **/spec_*.rs.
+# mutants.toml, .cargo/config.toml, rust-toolchain.toml, **/build.rs,
+# .github/CODEOWNERS, .github/workflows/, and **/spec_*.rs.
 
 protected_file_prefix = \"spec_\"
+
+# Per-crate Assurance Levels (unlisted crates default to \"L0\"):
+# - \"L0\": Hardened compile-time guardrail + AST/lock/CI supervision
+# - \"L1\": L0 + Plain Oracle / Bolero property testing + coverage & mutation gates
+# - \"L2\": L1 + Kani function contracts (`#[reins::requires]`/`#[reins::ensures]`)
+#         with `#[kani::proof_for_contract]` coverage enforcement
+# [levels]
+# my-core-crate = \"L2\"
+
+[l1]
+min_line_coverage = 85.0
+min_region_coverage = 80.0
+min_mutation_score = 80.0
+mutants_exclude_spec = true
+
+[l2]
+require_pub_fn_contracts = true
+min_contract_coverage = 100.0
 ";
 
     write_template_file(
@@ -305,7 +356,7 @@ protected_file_prefix = \"spec_\"
             "  1. Ensure each workspace member Cargo.toml includes:\n       [lints]\n       workspace = true"
         );
         println!(
-            "  2. Generate the protected-file & test-inventory lockfile:\n       cargo reins lock"
+            "  2. Generate the protected-file, test & Kani harness lockfile:\n       cargo reins lock"
         );
         println!(
             "  3. Commit the baseline & configure CI + CODEOWNERS:\n       git add -A && git commit -m \"chore: initialize rust-rattle-reins\""
@@ -313,7 +364,7 @@ protected_file_prefix = \"spec_\"
         println!("  4. Run the governance pipeline:\n       cargo reins verify");
     } else {
         println!(
-            "  1. Generate the protected-file & test-inventory lockfile:\n       cargo reins lock"
+            "  1. Generate the protected-file, test & Kani harness lockfile:\n       cargo reins lock"
         );
         println!(
             "  2. Commit the baseline & configure CI + CODEOWNERS:\n       git add -A && git commit -m \"chore: initialize rust-rattle-reins\""
@@ -340,7 +391,7 @@ fn run_cargo_step(step_label: &str, root: &Path, args: &[&str]) -> Result<(), St
     Ok(())
 }
 
-fn run_optional_miri(ws: &WorkspaceInfo) -> Result<(), String> {
+fn run_optional_miri(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<(), String> {
     println!("[reins optional] Running Miri UB checker...");
     let check = cargo_command(&ws.root)
         .args(["+nightly", "miri", "--version"])
@@ -348,37 +399,28 @@ fn run_optional_miri(ws: &WorkspaceInfo) -> Result<(), String> {
 
     match check {
         Ok(out) if out.status.success() => {
-            let args: &[&str] = if ws.is_workspace {
-                &["+nightly", "miri", "test", "--workspace"]
+            let l1_crates = cfg.crates_at_least(ws, config::AssuranceLevel::L1);
+            if !l1_crates.is_empty() {
+                for member in l1_crates {
+                    run_cargo_step(
+                        &format!("  Executing Miri on `{}`...", member.name),
+                        &ws.root,
+                        &["+nightly", "miri", "test", "--package", &member.name],
+                    )?;
+                }
+                Ok(())
             } else {
-                &["+nightly", "miri", "test"]
-            };
-            run_cargo_step("  Executing Miri...", &ws.root, args)
+                let args: &[&str] = if ws.is_workspace {
+                    &["+nightly", "miri", "test", "--workspace"]
+                } else {
+                    &["+nightly", "miri", "test"]
+                };
+                run_cargo_step("  Executing Miri...", &ws.root, args)
+            }
         }
         _ => Err(String::from(
             "Miri requested (`--miri`), but `cargo +nightly miri` is not installed.\n\
              Install with: rustup toolchain install nightly && rustup +nightly component add miri",
-        )),
-    }
-}
-
-fn run_optional_kani(ws: &WorkspaceInfo) -> Result<(), String> {
-    println!("[reins optional] Running Kani formal verifier (`cargo kani`)...");
-    let check = cargo_command(&ws.root).args(["kani", "--version"]).output();
-
-    match check {
-        Ok(out) if out.status.success() => {
-            let args: &[&str] = if ws.root.join("crates/reins-demo").is_dir() {
-                &["kani", "--package", "reins-demo", "--tests"]
-            } else {
-                &["kani", "--tests"]
-            };
-            run_cargo_step("  Executing Kani proofs...", &ws.root, args)
-        }
-        _ => Err(String::from(
-            "Kani requested (`--kani`), but `cargo kani` is not installed.\n\
-             Note: Kani officially supports Linux, macOS, and Windows WSL2.\n\
-             Install with: cargo install --locked kani-verifier && cargo kani setup",
         )),
     }
 }
@@ -415,9 +457,10 @@ fn run(opts: &Options) -> Result<(), String> {
             let cfg = ReinsConfig::load(&ws)?;
             let data = write_lockfile(&ws, &cfg)?;
             println!(
-                "Updated `{LOCK_FILE_NAME}`: locked {} protected file(s) and {} test(s).",
+                "Updated `{LOCK_FILE_NAME}`: locked {} protected file(s), {} test(s), and {} Kani harness(es).",
                 data.files.len(),
-                data.tests.len()
+                data.tests.len(),
+                data.kani_harnesses.len()
             );
             println!(
                 "NOTE: `{LOCK_FILE_NAME}` is human-owned and must be reviewed via `.github/CODEOWNERS`."
@@ -429,9 +472,33 @@ fn run(opts: &Options) -> Result<(), String> {
             let base = resolve_base_ref(opts, &cfg);
             run_source_audit(&ws.root, &cfg)?;
             run_manifest_and_config_guard(&ws)?;
-            let _: Option<lock::LockData> =
-                run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
+            let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
+            run_l2_contract_coverage_audit(&ws, &cfg)?;
+            if !opts.allow_spec_edit
+                && let Some(ref lock_data) = lock_opt
+            {
+                verify_kani_inventory(&ws, lock_data)?;
+            }
             println!("\nALL AUDIT CHECKS PASSED.");
+            Ok(())
+        }
+        "coverage" => {
+            let cfg = ReinsConfig::load(&ws)?;
+            run_coverage_gate(&ws, &cfg)?;
+            println!("\nL1 COVERAGE GATE PASSED.");
+            Ok(())
+        }
+        "mutants" => {
+            let cfg = ReinsConfig::load(&ws)?;
+            run_mutants_gate(&ws, &cfg, opts.in_diff.as_deref())?;
+            println!("\nL1 MUTATION TESTING GATE PASSED.");
+            Ok(())
+        }
+        "kani" => {
+            let cfg = ReinsConfig::load(&ws)?;
+            run_l2_contract_coverage_audit(&ws, &cfg)?;
+            run_kani_verification(&ws, &cfg)?;
+            println!("\nL2 KANI FORMAL VERIFICATION PASSED.");
             Ok(())
         }
         "verify" => {
@@ -440,6 +507,7 @@ fn run(opts: &Options) -> Result<(), String> {
             run_source_audit(&ws.root, &cfg)?;
             run_manifest_and_config_guard(&ws)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
+            run_l2_contract_coverage_audit(&ws, &cfg)?;
 
             run_cargo_step(
                 "[reins 4/6] Checking code formatting (`cargo fmt --all -- --check`)...",
@@ -469,25 +537,38 @@ fn run(opts: &Options) -> Result<(), String> {
             )?;
 
             // Gate 6a: Run ALL unit & integration tests INCLUDING `#[ignore]` tests (E2).
-            let test_args: &[&str] = if ws.is_workspace {
-                &[
-                    "test",
-                    "--workspace",
-                    "--all-targets",
-                    "--",
-                    "--include-ignored",
-                ]
+            let mut test_args: Vec<String> = if ws.is_workspace {
+                let mut v = vec![String::from("test"), String::from("--workspace")];
+                for member in &ws.members {
+                    if member.is_untested_proc_macro {
+                        v.push(String::from("--exclude"));
+                        v.push(member.name.clone());
+                    }
+                }
+                v.extend([
+                    String::from("--all-targets"),
+                    String::from("--"),
+                    String::from("--include-ignored"),
+                ]);
+                v
             } else {
-                &["test", "--all-targets", "--", "--include-ignored"]
+                vec![
+                    String::from("test"),
+                    String::from("--all-targets"),
+                    String::from("--"),
+                    String::from("--include-ignored"),
+                ]
             };
+            let test_arg_refs: Vec<&str> = test_args.iter().map(String::as_str).collect();
             run_cargo_step(
                 &format!(
-                    "[reins 6/6] Running tests including ignored (`cargo {}`) & verifying test inventory...",
-                    test_args.join(" ")
+                    "[reins 6/6] Running tests including ignored (`cargo {}`) & verifying inventories...",
+                    test_arg_refs.join(" ")
                 ),
                 &ws.root,
-                test_args,
+                &test_arg_refs,
             )?;
+            test_args.clear();
 
             // Gate 6b: Run doc-tests separately so `rust,ignore` doc snippets aren't mis-executed.
             let doc_args: &[&str] = if ws.is_workspace {
@@ -497,18 +578,25 @@ fn run(opts: &Options) -> Result<(), String> {
             };
             run_cargo_step("  Running doc-tests...", &ws.root, doc_args)?;
 
-            // Gate 6c: Verify no locked tests were deleted or hidden via `#[cfg(any())]` (E2).
+            // Gate 6c: Verify no locked tests or Kani harnesses disappeared (E2 / P2-C).
             if !opts.allow_spec_edit
                 && let Some(ref lock_data) = lock_opt
             {
                 verify_test_inventory(&ws, lock_data)?;
+                verify_kani_inventory(&ws, lock_data)?;
             }
 
+            if opts.run_coverage {
+                run_coverage_gate(&ws, &cfg)?;
+            }
+            if opts.run_mutants {
+                run_mutants_gate(&ws, &cfg, opts.in_diff.as_deref())?;
+            }
             if opts.run_miri {
-                run_optional_miri(&ws)?;
+                run_optional_miri(&ws, &cfg)?;
             }
             if opts.run_kani {
-                run_optional_kani(&ws)?;
+                run_kani_verification(&ws, &cfg)?;
             }
 
             println!("\nALL REINS VERIFICATION GATES PASSED.");
@@ -565,7 +653,7 @@ fn run(opts: &Options) -> Result<(), String> {
             Ok(())
         }
         other => Err(format!(
-            "Unknown command: `{other}` (expected `init`, `lock`, `verify`, `audit`, `metrics`, `regression`, or `help`)"
+            "Unknown command: `{other}` (expected `init`, `lock`, `verify`, `audit`, `coverage`, `mutants`, `kani`, `metrics`, `regression`, or `help`)"
         )),
     }
 }

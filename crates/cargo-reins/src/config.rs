@@ -1,7 +1,10 @@
-//! Workspace discovery (via `cargo metadata`) and strict fail-closed `.reins.toml` loading.
+//! Workspace discovery (via `cargo metadata`) and strict fail-closed `.reins.toml` loading,
+//! including Phase 2 per-crate Assurance Levels (`L0` / `L1` / `L2` / `L3`) and
+//! `[l1]` / `[l2]` gate thresholds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,12 +15,90 @@ use toml::Value as TomlValue;
 
 use crate::lock::LOCK_FILE_NAME;
 
+/// Per-crate verification assurance tier declared in `.reins.toml` `[levels]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(crate) enum AssuranceLevel {
+    /// Hardened compile-time guardrail + AST/lock/CI supervision (default).
+    #[default]
+    L0,
+    /// L0 + Plain Oracle differential/property tests + coverage & mutation score gates.
+    L1,
+    /// L1 + Kani native function contracts (`#[reins::requires]`/`#[reins::ensures]`)
+    /// with per-`pub fn` `#[kani::proof_for_contract]` coverage enforcement.
+    L2,
+    /// L2 + deductive proofs (Verus, planned for Phase 3).
+    L3,
+}
+
+impl AssuranceLevel {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "L0" => Ok(Self::L0),
+            "L1" => Ok(Self::L1),
+            "L2" => Ok(Self::L2),
+            "L3" => Ok(Self::L3),
+            other => Err(format!(
+                "Invalid assurance level `{other}` in `.reins.toml` `[levels]` (expected `L0`, `L1`, `L2`, or `L3`)"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for AssuranceLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::L0 => f.write_str("L0"),
+            Self::L1 => f.write_str("L1"),
+            Self::L2 => f.write_str("L2"),
+            Self::L3 => f.write_str("L3"),
+        }
+    }
+}
+
+/// Coverage and mutation-testing thresholds for `L1+` crates.
+#[derive(Debug, Clone)]
+pub(crate) struct L1Config {
+    pub(crate) min_line_coverage: f64,
+    pub(crate) min_region_coverage: f64,
+    pub(crate) min_mutation_score: f64,
+    pub(crate) mutants_exclude_spec: bool,
+}
+
+impl Default for L1Config {
+    fn default() -> Self {
+        Self {
+            min_line_coverage: 85.0,
+            min_region_coverage: 80.0,
+            min_mutation_score: 80.0,
+            mutants_exclude_spec: true,
+        }
+    }
+}
+
+/// Kani contract and proof-harness coverage rules for `L2+` crates.
+#[derive(Debug, Clone)]
+pub(crate) struct L2Config {
+    pub(crate) require_pub_fn_contracts: bool,
+    pub(crate) min_contract_coverage: f64,
+}
+
+impl Default for L2Config {
+    fn default() -> Self {
+        Self {
+            require_pub_fn_contracts: true,
+            min_contract_coverage: 100.0,
+        }
+    }
+}
+
 /// A single Cargo workspace member discovered via `cargo metadata`.
 #[derive(Debug, Clone)]
 pub(crate) struct MemberInfo {
     pub(crate) name: String,
     pub(crate) manifest_path: PathBuf,
     pub(crate) rel_manifest_path: String,
+    pub(crate) member_rel_dir: String,
+    pub(crate) is_untested_proc_macro: bool,
     pub(crate) src_dirs: Vec<String>,
     pub(crate) extra_rs_files: Vec<String>,
 }
@@ -39,6 +120,9 @@ pub(crate) struct ReinsConfig {
     pub(crate) protected_paths: Vec<String>,
     pub(crate) protected_file_prefix: String,
     pub(crate) base_branch: Option<String>,
+    pub(crate) levels: BTreeMap<String, AssuranceLevel>,
+    pub(crate) l1: L1Config,
+    pub(crate) l2: L2Config,
 }
 
 /// Returns `true` if the OS `%TEMP%`/`$TMPDIR` is writable by the current process.
@@ -222,6 +306,7 @@ pub(crate) fn discover_workspace_in(dir: &Path) -> Result<WorkspaceInfo, String>
         let member_dir = manifest_path
             .parent()
             .ok_or_else(|| format!("Member manifest `{manifest_str}` has no parent directory"))?;
+        let member_rel_dir = normalize_rel_path(&root, member_dir).unwrap_or_default();
 
         let mut dir_set: BTreeSet<String> = BTreeSet::new();
         let mut extra_files: BTreeSet<String> = BTreeSet::new();
@@ -235,8 +320,35 @@ pub(crate) fn discover_workspace_in(dir: &Path) -> Result<WorkspaceInfo, String>
             }
         }
 
+        let mut has_proc_macro_lib = false;
+        let mut has_any_testable_target = false;
+
         if let Some(targets) = pkg.get("targets").and_then(JsonValue::as_array) {
             for target in targets {
+                let target_test = target
+                    .get("test")
+                    .and_then(JsonValue::as_bool)
+                    .unwrap_or(true);
+                if target_test {
+                    has_any_testable_target = true;
+                }
+                if let Some(kinds) = target.get("kind").and_then(JsonValue::as_array) {
+                    if kinds
+                        .iter()
+                        .filter_map(JsonValue::as_str)
+                        .any(|k| k == "proc-macro")
+                    {
+                        has_proc_macro_lib = true;
+                    }
+                    if kinds
+                        .iter()
+                        .filter_map(JsonValue::as_str)
+                        .any(|k| k == "test")
+                    {
+                        has_any_testable_target = true;
+                    }
+                }
+
                 let Some(src_path_str) = target.get("src_path").and_then(JsonValue::as_str) else {
                     continue;
                 };
@@ -259,6 +371,8 @@ pub(crate) fn discover_workspace_in(dir: &Path) -> Result<WorkspaceInfo, String>
             name: String::from(name),
             manifest_path,
             rel_manifest_path: rel_manifest_path.clone(),
+            member_rel_dir,
+            is_untested_proc_macro: has_proc_macro_lib && !has_any_testable_target,
             src_dirs: dir_set.into_iter().collect(),
             extra_rs_files: extra_files.into_iter().collect(),
         };
@@ -282,6 +396,8 @@ impl ReinsConfig {
             LOCK_FILE_NAME,
             ".cargo/config.toml",
             ".cargo/config",
+            ".cargo/mutants.toml",
+            "mutants.toml",
             "clippy.toml",
             ".clippy.toml",
             "rust-toolchain.toml",
@@ -301,6 +417,7 @@ impl ReinsConfig {
         // Protect governance crates & regression suites when present in this repository.
         for optional_dir in [
             "crates/reins-contracts/",
+            "crates/reins-contracts-macros/",
             "crates/cargo-reins/",
             "tests/regression/",
         ] {
@@ -337,6 +454,11 @@ impl ReinsConfig {
             Self::mandatory_protected_paths(ws).into_iter().collect();
         let mut protected_file_prefix = String::from("spec_");
         let mut base_branch: Option<String> = None;
+        let mut levels: BTreeMap<String, AssuranceLevel> = BTreeMap::new();
+        let mut l1 = L1Config::default();
+        let mut l2 = L2Config::default();
+
+        let known_members: BTreeSet<&str> = ws.members.iter().map(|m| m.name.as_str()).collect();
 
         let cfg_path = ws.root.join(".reins.toml");
         if cfg_path.is_file() {
@@ -382,10 +504,41 @@ impl ReinsConfig {
                         }
                         base_branch = Some(String::from(s));
                     }
+                    "levels" => {
+                        let Some(lvl_tbl) = value.as_table() else {
+                            return Err(String::from(
+                                "`.reins.toml` `[levels]` must be a table mapping crate names to `L0`..`L3`",
+                            ));
+                        };
+                        for (crate_name, lvl_val) in lvl_tbl {
+                            if !known_members.is_empty()
+                                && !known_members.contains(crate_name.as_str())
+                            {
+                                return Err(format!(
+                                    "`.reins.toml` `[levels]` references unknown workspace member `{crate_name}` (fail-closed)"
+                                ));
+                            }
+                            let Some(lvl_str) = lvl_val.as_str() else {
+                                return Err(format!(
+                                    "`.reins.toml` `[levels].{crate_name}` must be a string (`L0`, `L1`, `L2`, or `L3`)"
+                                ));
+                            };
+                            let parsed_lvl = AssuranceLevel::parse(lvl_str)?;
+                            let _: Option<AssuranceLevel> =
+                                levels.insert(crate_name.clone(), parsed_lvl);
+                        }
+                    }
+                    "l1" => {
+                        l1 = parse_l1_table(value)?;
+                    }
+                    "l2" => {
+                        l2 = parse_l2_table(value)?;
+                    }
                     unknown => {
                         return Err(format!(
                             "Unknown key `{unknown}` in `.reins.toml` (fail-closed). \
-                             Supported keys: `scan_dirs`, `protected_paths`, `protected_file_prefix`, `base_branch`."
+                             Supported keys: `scan_dirs`, `protected_paths`, `protected_file_prefix`, \
+                             `base_branch`, `levels`, `l1`, `l2`."
                         ));
                     }
                 }
@@ -398,7 +551,30 @@ impl ReinsConfig {
             protected_paths: protected_set.into_iter().collect(),
             protected_file_prefix,
             base_branch,
+            levels,
+            l1,
+            l2,
         })
+    }
+
+    /// Returns the configured assurance level for `crate_name` (defaults to `L0`).
+    pub(crate) fn level_for(&self, crate_name: &str) -> AssuranceLevel {
+        self.levels
+            .get(crate_name)
+            .copied()
+            .unwrap_or(AssuranceLevel::L0)
+    }
+
+    /// Returns all workspace members whose assurance level is `>= min_level`.
+    pub(crate) fn crates_at_least<'a>(
+        &self,
+        ws: &'a WorkspaceInfo,
+        min_level: AssuranceLevel,
+    ) -> Vec<&'a MemberInfo> {
+        ws.members
+            .iter()
+            .filter(|m| self.level_for(&m.name) >= min_level)
+            .collect()
     }
 
     /// Returns `true` if `rel_path` is a protected governance, manifest, build script,
@@ -431,6 +607,100 @@ impl ReinsConfig {
 
         false
     }
+
+    /// Returns `true` if `rel_path` matches the protected specification prefix
+    /// (e.g. `spec_oracle.rs`, `spec_equivalence.rs`).
+    pub(crate) fn is_spec_rs_file(&self, rel_path: &str) -> bool {
+        let norm = normalize_slashes(rel_path);
+        if let Some(file_name) = Path::new(&norm).file_name().and_then(|n| n.to_str()) {
+            return !self.protected_file_prefix.is_empty()
+                && file_name.starts_with(&self.protected_file_prefix)
+                && file_name.ends_with(".rs");
+        }
+        false
+    }
+}
+
+fn parse_percentage(section: &str, key: &str, value: &TomlValue) -> Result<f64, String> {
+    let num = match value {
+        TomlValue::Float(f) => *f,
+        TomlValue::Integer(i) => {
+            let clamped = i32::try_from(*i).map_err(|_| {
+                format!(
+                    "`.reins.toml` `[{section}].{key}` integer is out of range (expected 0..=100)"
+                )
+            })?;
+            f64::from(clamped)
+        }
+        _ => {
+            return Err(format!(
+                "`.reins.toml` `[{section}].{key}` must be a number in 0.0..=100.0"
+            ));
+        }
+    };
+    if !num.is_finite() || !(0.0..=100.0).contains(&num) {
+        return Err(format!(
+            "`.reins.toml` `[{section}].{key}` must be between 0.0 and 100.0 (got {num})"
+        ));
+    }
+    Ok(num)
+}
+
+fn parse_l1_table(value: &TomlValue) -> Result<L1Config, String> {
+    let Some(tbl) = value.as_table() else {
+        return Err(String::from("`.reins.toml` `[l1]` must be a TOML table"));
+    };
+    let mut cfg = L1Config::default();
+    for (k, v) in tbl {
+        match k.as_str() {
+            "min_line_coverage" => cfg.min_line_coverage = parse_percentage("l1", k, v)?,
+            "min_region_coverage" => cfg.min_region_coverage = parse_percentage("l1", k, v)?,
+            "min_mutation_score" => cfg.min_mutation_score = parse_percentage("l1", k, v)?,
+            "mutants_exclude_spec" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l1].mutants_exclude_spec` must be a boolean",
+                    ));
+                };
+                cfg.mutants_exclude_spec = b;
+            }
+            unknown => {
+                return Err(format!(
+                    "Unknown key `{unknown}` in `.reins.toml` `[l1]` (fail-closed). \
+                     Supported keys: `min_line_coverage`, `min_region_coverage`, \
+                     `min_mutation_score`, `mutants_exclude_spec`."
+                ));
+            }
+        }
+    }
+    Ok(cfg)
+}
+
+fn parse_l2_table(value: &TomlValue) -> Result<L2Config, String> {
+    let Some(tbl) = value.as_table() else {
+        return Err(String::from("`.reins.toml` `[l2]` must be a TOML table"));
+    };
+    let mut cfg = L2Config::default();
+    for (k, v) in tbl {
+        match k.as_str() {
+            "require_pub_fn_contracts" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l2].require_pub_fn_contracts` must be a boolean",
+                    ));
+                };
+                cfg.require_pub_fn_contracts = b;
+            }
+            "min_contract_coverage" => cfg.min_contract_coverage = parse_percentage("l2", k, v)?,
+            unknown => {
+                return Err(format!(
+                    "Unknown key `{unknown}` in `.reins.toml` `[l2]` (fail-closed). \
+                     Supported keys: `require_pub_fn_contracts`, `min_contract_coverage`."
+                ));
+            }
+        }
+    }
+    Ok(cfg)
 }
 
 fn parse_non_empty_string_array(key: &str, value: &TomlValue) -> Result<Vec<String>, String> {
@@ -495,7 +765,15 @@ mod tests {
         let ws = WorkspaceInfo {
             root: tmp.clone(),
             is_workspace: false,
-            members: vec![],
+            members: vec![MemberInfo {
+                name: String::from("demo"),
+                manifest_path: tmp.join("Cargo.toml"),
+                rel_manifest_path: String::from("Cargo.toml"),
+                member_rel_dir: String::new(),
+                is_untested_proc_macro: false,
+                src_dirs: vec![String::from("src")],
+                extra_rs_files: vec![],
+            }],
         };
 
         // Unknown key must fail-closed.
@@ -503,22 +781,47 @@ mod tests {
         let err = ReinsConfig::load(&ws).expect_err("unknown key must fail");
         assert!(err.contains("Unknown key"));
 
+        // Unknown crate in [levels] must fail-closed.
+        fs::write(tmp.join(".reins.toml"), "[levels]\nghost-crate = \"L2\"\n").expect("write");
+        let err = ReinsConfig::load(&ws).expect_err("unknown crate must fail");
+        assert!(err.contains("unknown workspace member"));
+
+        // Invalid level must fail-closed.
+        fs::write(tmp.join(".reins.toml"), "[levels]\ndemo = \"L9\"\n").expect("write");
+        let err = ReinsConfig::load(&ws).expect_err("invalid level must fail");
+        assert!(err.contains("Invalid assurance level"));
+
+        // Out-of-range threshold must fail-closed.
+        fs::write(tmp.join(".reins.toml"), "[l1]\nmin_line_coverage = 150.0\n").expect("write");
+        let err = ReinsConfig::load(&ws).expect_err("out-of-range pct must fail");
+        assert!(err.contains("between 0.0 and 100.0"));
+
         // Malformed multi-line array must fail-closed.
         fs::write(tmp.join(".reins.toml"), "scan_dirs = [\n  \"src\",\n").expect("write bad toml");
         let err = ReinsConfig::load(&ws).expect_err("malformed toml must fail");
         assert!(err.contains("Invalid TOML"));
 
-        // Valid multi-line array must parse cleanly and preserve mandatory paths.
+        // Valid Phase 2 config parses cleanly and preserves mandatory paths.
         fs::write(
             tmp.join(".reins.toml"),
-            "scan_dirs = [\n  \"src\",\n  \"tests\",\n]\nprotected_paths = [\n  \"docs/spec.md\",\n]\n",
+            "scan_dirs = [\n  \"src\",\n  \"tests\",\n]\n\
+             protected_paths = [\n  \"docs/spec.md\",\n]\n\
+             [levels]\ndemo = \"L2\"\n\
+             [l1]\nmin_line_coverage = 88.5\nmin_region_coverage = 82\nmin_mutation_score = 85.0\n\
+             [l2]\nrequire_pub_fn_contracts = true\nmin_contract_coverage = 100.0\n",
         )
         .expect("write valid multi-line toml");
-        let cfg = ReinsConfig::load(&ws).expect("valid multi-line toml should parse");
+        let cfg = ReinsConfig::load(&ws).expect("valid Phase 2 toml should parse");
         assert_eq!(cfg.scan_dirs, vec!["src", "tests"]);
+        assert_eq!(cfg.level_for("demo"), AssuranceLevel::L2);
+        assert_eq!(cfg.level_for("unlisted"), AssuranceLevel::L0);
+        assert!(cfg.l1.min_line_coverage > 88.0 && cfg.l1.min_line_coverage < 89.0);
+        assert!(cfg.l1.min_region_coverage > 81.5 && cfg.l1.min_region_coverage < 82.5);
+        assert!(cfg.l2.require_pub_fn_contracts);
         assert!(cfg.is_protected_path("docs/spec.md"));
         assert!(cfg.is_protected_path("Cargo.toml"));
         assert!(cfg.is_protected_path("clippy.toml"));
+        assert!(cfg.is_protected_path("mutants.toml"));
         assert!(cfg.is_protected_path("reins.lock"));
         assert!(cfg.is_protected_path("crates/foo/build.rs"));
         assert!(cfg.is_protected_path("crates/foo/src/spec_bar.rs"));

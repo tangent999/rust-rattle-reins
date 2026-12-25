@@ -421,6 +421,14 @@ pub(crate) fn run_mutants_gate(
         .map_err(|err| format!("Failed to create `{}`: {err}", out_base.display()))?;
 
     for member in targets {
+        if cfg.level_for(&member.name) == AssuranceLevel::L3 {
+            println!(
+                "  SKIP (`{}` [L3]: `cargo-mutants` does not mutate inside `verus! {{ ... }}` macro blocks; \
+                 functional correctness is deductively proved by `cargo reins verus`)",
+                member.name
+            );
+            continue;
+        }
         let pkg_out = out_base.join(&member.name);
         if pkg_out.exists() {
             fs::remove_dir_all(&pkg_out)

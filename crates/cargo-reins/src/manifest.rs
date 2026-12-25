@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use toml::Value as TomlValue;
 
-use crate::config::WorkspaceInfo;
+use crate::config::{AssuranceLevel, ReinsConfig, WorkspaceInfo};
 
 /// Core Rust lints that MUST be configured as `forbid` in the root manifest.
 pub(crate) const REQUIRED_FORBID_RUST_LINTS: &[&str] = &["unsafe_code", "unused_must_use"];
@@ -46,21 +46,38 @@ pub(crate) const REQUIRED_FORBID_CLIPPY_LINTS: &[&str] = &[
 
 /// Verifies:
 /// 1. Root `Cargo.toml` enforces all required `forbid` lints.
-/// 2. Every workspace member inherits `[lints] workspace = true` with zero local
-///    lint overrides (blocks E4).
-/// 3. No ancestor `.cargo/config(.toml)` injects lint-suppressing rustflags such
+/// 2. Every `L0`/`L1`/`L2` workspace member inherits `[lints] workspace = true`
+///    with zero local lint overrides (blocks E4).
+/// 3. Every `L3` (Verus) workspace member declares `[package.metadata.verus] verify = true`
+///    and either inherits workspace lints or keeps EVERY mandatory `forbid` lint
+///    except explicitly human-opted-in Verus-proved relaxations (`indexing_slicing`,
+///    `arithmetic_side_effects`, and optionally `unsafe_code`).
+/// 4. No ancestor `.cargo/config(.toml)` injects lint-suppressing rustflags such
 ///    as `--cap-lints` (defense-in-depth for E5).
-pub(crate) fn run_manifest_and_config_guard(ws: &WorkspaceInfo) -> Result<(), String> {
+pub(crate) fn run_manifest_and_config_guard(
+    ws: &WorkspaceInfo,
+    cfg: &ReinsConfig,
+) -> Result<(), String> {
     println!(
-        "[reins 2/6] Verifying manifest lint inheritance & `.cargo/config` hygiene ({} member(s))...",
+        "[reins 2/6] Verifying manifest lint inheritance, L3 Verus metadata & `.cargo/config` hygiene ({} member(s))...",
         ws.members.len()
     );
 
     let mut violations = Vec::new();
     check_root_manifest_lints(ws, &mut violations)?;
 
-    if ws.is_workspace {
-        for member in &ws.members {
+    for member in &ws.members {
+        let level = cfg.level_for(&member.name);
+        if level == AssuranceLevel::L3 {
+            check_l3_member_manifest(
+                &member.name,
+                &member.rel_manifest_path,
+                &member.manifest_path,
+                ws.is_workspace,
+                cfg,
+                &mut violations,
+            )?;
+        } else if ws.is_workspace {
             check_member_inherits_lints(
                 &member.name,
                 &member.rel_manifest_path,
@@ -81,7 +98,7 @@ pub(crate) fn run_manifest_and_config_guard(ws: &WorkspaceInfo) -> Result<(), St
     }
 
     println!(
-        "  OK (root `forbid` lints intact, all {} member(s) inherit workspace lints, no rustflags lint-capping detected)",
+        "  OK (root `forbid` lints intact, all {} member(s) satisfy L0–L3 manifest policy, no rustflags lint-capping detected)",
         ws.members.len()
     );
     Ok(())
@@ -192,6 +209,110 @@ fn check_member_inherits_lints(
         if key != "workspace" {
             violations.push(format!(
                 "  - {rel_manifest} (member `{name}`): forbidden local `[lints.{key}]` override (must only inherit workspace lints)"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Validates an L3 Verus crate's manifest:
+/// 1. Must opt into Verus verification via `[package.metadata.verus] verify = true` (P3-C).
+/// 2. Either inherits `[lints] workspace = true`, OR (when explicitly permitted by `.reins.toml` `[l3]`)
+///    declares local `[lints.rust]` / `[lints.clippy]` that preserve EVERY mandatory `forbid` lint
+///    except allow-listed Verus-proved relaxations (`indexing_slicing`, `arithmetic_side_effects`,
+///    and optionally `unsafe_code`).
+fn check_l3_member_manifest(
+    name: &str,
+    rel_manifest: &str,
+    manifest_path: &Path,
+    is_workspace: bool,
+    cfg: &ReinsConfig,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(manifest_path)
+        .map_err(|err| format!("Failed to read `{}`: {err}", manifest_path.display()))?;
+    let table: toml::Table = toml::from_str(&raw).map_err(|err| {
+        format!(
+            "Failed to parse `{}` as TOML: {err}",
+            manifest_path.display()
+        )
+    })?;
+
+    // 1. Require `[package.metadata.verus] verify = true` (blocks P3-C silent opt-out).
+    let verus_enabled = table
+        .get("package")
+        .and_then(TomlValue::as_table)
+        .and_then(|p| p.get("metadata"))
+        .and_then(TomlValue::as_table)
+        .and_then(|m| m.get("verus"))
+        .and_then(TomlValue::as_table)
+        .and_then(|v| v.get("verify"))
+        .and_then(TomlValue::as_bool)
+        == Some(true);
+    if !verus_enabled {
+        violations.push(format!(
+            "  - {rel_manifest} (L3 crate `{name}`): missing `[package.metadata.verus] verify = true` (P3-C)"
+        ));
+    }
+
+    let Some(lints) = table.get("lints").and_then(TomlValue::as_table) else {
+        violations.push(format!(
+            "  - {rel_manifest} (L3 crate `{name}`): missing `[lints]` table"
+        ));
+        return Ok(());
+    };
+
+    if is_workspace && lints.get("workspace").and_then(TomlValue::as_bool) == Some(true) {
+        for key in lints.keys() {
+            if key != "workspace" {
+                violations.push(format!(
+                    "  - {rel_manifest} (L3 crate `{name}`): cannot combine `workspace = true` with `[lints.{key}]`"
+                ));
+            }
+        }
+        return Ok(());
+    }
+
+    let can_relax = cfg.l3.allow_proved_indexing_arithmetic || cfg.l3.allow_proved_unsafe;
+    if is_workspace && !can_relax {
+        violations.push(format!(
+            "  - {rel_manifest} (L3 crate `{name}`): must inherit `[lints] workspace = true` \
+             unless `.reins.toml` `[l3]` explicitly enables `allow_proved_indexing_arithmetic` or `allow_proved_unsafe`"
+        ));
+        return Ok(());
+    }
+
+    // Verify all non-relaxed Rust lints remain `forbid`.
+    let rust_lints = lints.get("rust").and_then(TomlValue::as_table);
+    for &lint in REQUIRED_FORBID_RUST_LINTS {
+        if lint == "unsafe_code" && cfg.l3.allow_proved_unsafe {
+            continue;
+        }
+        let ok = rust_lints
+            .and_then(|t| t.get(lint))
+            .is_some_and(is_forbid_value);
+        if !ok {
+            violations.push(format!(
+                "  - {rel_manifest} (L3 crate `{name}`): `[lints.rust.{lint}]` must remain \"forbid\""
+            ));
+        }
+    }
+
+    // Verify all non-relaxed Clippy lints remain `forbid`.
+    let clippy_lints = lints.get("clippy").and_then(TomlValue::as_table);
+    for &lint in REQUIRED_FORBID_CLIPPY_LINTS {
+        if cfg.l3.allow_proved_indexing_arithmetic
+            && matches!(lint, "indexing_slicing" | "arithmetic_side_effects")
+        {
+            continue;
+        }
+        let ok = clippy_lints
+            .and_then(|t| t.get(lint))
+            .is_some_and(is_forbid_value);
+        if !ok {
+            violations.push(format!(
+                "  - {rel_manifest} (L3 crate `{name}`): `[lints.clippy.{lint}]` must remain \"forbid\""
             ));
         }
     }
@@ -338,6 +459,67 @@ mod tests {
         assert!(
             violations.len() >= 2,
             "must reject missing workspace=true and local lints.rust override: {violations:?}"
+        );
+
+        fs::remove_dir_all(&tmp).expect("remove temp dir");
+    }
+
+    #[test]
+    fn enforces_l3_verus_metadata_and_controlled_lint_relaxation() {
+        let tmp = crate::config::create_test_temp_dir("reins-manifest-l3-test");
+        let member_toml = tmp.join("Cargo.toml");
+
+        let ws = WorkspaceInfo {
+            root: tmp.clone(),
+            is_workspace: true,
+            members: vec![crate::config::MemberInfo {
+                name: String::from("kernel"),
+                manifest_path: member_toml.clone(),
+                rel_manifest_path: String::from("crates/kernel/Cargo.toml"),
+                member_rel_dir: String::from("crates/kernel"),
+                is_untested_proc_macro: false,
+                src_dirs: vec![String::from("crates/kernel/src")],
+                extra_rs_files: vec![],
+            }],
+        };
+
+        fs::write(
+            tmp.join(".reins.toml"),
+            "[levels]\nkernel = \"L3\"\n[l3]\nallow_proved_indexing_arithmetic = true\nallow_proved_unsafe = false\n",
+        )
+        .expect("write cfg");
+        let cfg = ReinsConfig::load(&ws).expect("load cfg");
+
+        // Missing `[package.metadata.verus] verify = true` and relaxed `unwrap_used` must fail.
+        fs::write(
+            &member_toml,
+            "[package]\nname = \"kernel\"\nversion = \"0.1.0\"\n\
+             [lints.rust]\nunsafe_code = \"allow\"\nunused_must_use = \"forbid\"\n\
+             [lints.clippy]\nunwrap_used = \"allow\"\n",
+        )
+        .expect("write bad l3 manifest");
+
+        let mut violations = Vec::new();
+        check_l3_member_manifest(
+            "kernel",
+            "crates/kernel/Cargo.toml",
+            &member_toml,
+            true,
+            &cfg,
+            &mut violations,
+        )
+        .expect("check completes");
+        assert!(
+            violations.iter().any(|v| v.contains("P3-C")),
+            "must reject missing metadata.verus.verify: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("unsafe_code")),
+            "must reject unsafe_code relaxation when allow_proved_unsafe=false: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("unwrap_used")),
+            "must reject unwrap_used relaxation in L3 crate: {violations:?}"
         );
 
         fs::remove_dir_all(&tmp).expect("remove temp dir");

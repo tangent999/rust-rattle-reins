@@ -1,59 +1,68 @@
 # Managed by `cargo reins lock`. Protected by `.github/CODEOWNERS`.
 # AI agents MUST NOT modify this file without explicit human authorization.
-version = 2
+version = 3
 
 [files]
 ".cargo/config.toml" = "sha256:a3ab6293ddd0d7cc8edcc5004bf2727cfd00fc7eca51ae82d603a6ca8df7ed97"
 ".github/CODEOWNERS" = "sha256:547ecd6f5d4ed7e1f3d6dd18a28cddf767a5df80e88074ebfdf24a0559c09fed"
-".github/workflows/ci.yml" = "sha256:4033fb7e9eafe9d33ffc20cc5b605180efe1f7dd7a1e1dcd663b547436cc1707"
-".reins.toml" = "sha256:0d33556e4fff512a04d742251efff61be2974d0d036aea429f27e6c4d6fc5dcc"
-"Cargo.toml" = "sha256:453c9fbe2ccdd3ed0f2367eb97a3cbdcc5650f0f5e031ec33e2e5a79c6a3f8fc"
+".github/workflows/ci.yml" = "sha256:0d36ab39cf146676112de87bc76b6583b435a5800ce64ccd6f9f41bdcf87fb5a"
+".reins.toml" = "sha256:4e67bb54adb154dbb90e0e3d32e3c6bbcf81acb9c77abb6793646e81df302a8d"
+"Cargo.toml" = "sha256:9a175cf4b27bc0dacb7196c16b06c7a135e59b8afa8829381f8e5427beac388b"
 "clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
 "crates/cargo-reins/Cargo.toml" = "sha256:c5ce215fd7f0cc10bff2adf05f675cae20b2440e6cfa6b1ccb3d936ed2ca4f98"
-"crates/cargo-reins/README.md" = "sha256:b8ad514f0443b9e7740ad16736d344e48a299c9adafb83b096174e7a5790fc02"
-"crates/cargo-reins/src/audit.rs" = "sha256:cd79b67fa8785c6c403634a4ca29de49da4cc218b5937cc41774b3b05fe85099"
-"crates/cargo-reins/src/config.rs" = "sha256:51ff8adbadc078dcb2e749dffc14b8a6b85786107969e0d7c477c12de7b9f088"
-"crates/cargo-reins/src/lock.rs" = "sha256:fe6d1ae298174b22e9cc4ce829ddc27a98feeb7f30d1bbe05169efa472da600b"
-"crates/cargo-reins/src/main.rs" = "sha256:d2938235b22a213a4fc503e58424c98eb22257c50fe8d358ec1bf689970dccb3"
-"crates/cargo-reins/src/manifest.rs" = "sha256:15e40ef3764549e4cb4d1daff7fdb996119d73c86e1ad18af16fa10d7f4f02ff"
-"crates/cargo-reins/src/metrics_l1.rs" = "sha256:6c66c2c1642f21b2edc65df22066fe002bb53146eef547c58a84522dd778233e"
-"crates/cargo-reins/src/verify_l2.rs" = "sha256:5b0c42d43cc859ec8e5dd820360d9e594f3940f84129514f33e3afa471e632ab"
-"crates/cargo-reins/templates/AGENTS.md" = "sha256:77f572354db309a3f6989dd2e9c1e2abb1e5209e6a6913769f166c1c3759d3b4"
+"crates/cargo-reins/README.md" = "sha256:d7d9dad773246bbacf8550a617642630fdefe63eca3f5f09e61d8ccfe5b00bff"
+"crates/cargo-reins/src/audit.rs" = "sha256:924452dbe2e0159667693a0a2aef7b0018aa06a2f25e186d5a00a8092b1a077d"
+"crates/cargo-reins/src/config.rs" = "sha256:17a56debff1808735ee505f49395b5e67d215670cec67802a6c6ca3395765e27"
+"crates/cargo-reins/src/lock.rs" = "sha256:7a52c76e7ef92613083f29fb25ec4c7832954c78334af95c1ede21be0759130e"
+"crates/cargo-reins/src/main.rs" = "sha256:a9360b480b857196f3c3f755cf3b5500ab79d20a17e922d9988841fb438f775f"
+"crates/cargo-reins/src/manifest.rs" = "sha256:c44a2da27f981b78cd1ca3db855f710a001b1b3cb62b8e8d6114d0c692a4b771"
+"crates/cargo-reins/src/metrics_l1.rs" = "sha256:ea09399ce881793c2521c9b3ad056670d5e7ce842dd19b0a541f9959e370b39c"
+"crates/cargo-reins/src/verify_l2.rs" = "sha256:abc86e59e30b66384fbaaf06f876d33f248b04a7f49b84a9c9b9d74995f51de0"
+"crates/cargo-reins/src/verify_l3.rs" = "sha256:2ecb43c564e88be9658b4ab259c5c3bbc43fe685ae932ac3c125ea8ba1d965a1"
+"crates/cargo-reins/templates/AGENTS.md" = "sha256:56d9f7619c86707929159648dae2657ea56a4323bbd65b67a3bde1c4cf83d45f"
 "crates/cargo-reins/templates/CLAUDE.md" = "sha256:336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"
-"crates/cargo-reins/templates/SKILL.md" = "sha256:dc332f248791711001ff3b31b4c1188afed0cd3d30a74c7f44d65634861c52a8"
+"crates/cargo-reins/templates/SKILL.md" = "sha256:d2f99d2d1d3e2854797670827d641cb11ceda466674b09f17f3fddedb27f2611"
 "crates/cargo-reins/templates/clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
 "crates/cargo-reins/templates/lint-cheatsheet.md" = "sha256:349b27c4b84ee3ac42503e5be1ced1203834eafbd481c3c267b246ad7d36d3e0"
-"crates/cargo-reins/templates/lints_package.toml" = "sha256:25d527210fa70b4e7ff6b1346c44b6cad4ca20a39e74e2d1081c26a0dc8f7577"
-"crates/cargo-reins/templates/lints_workspace.toml" = "sha256:729d4f4f0406904fb58419c2602154e11ce02d2d936ea7fc3b61ce9dc3194437"
-"crates/cargo-reins/templates/workflow.md" = "sha256:667170d14f36ba1ea55737db919fc4523cd03864d5df4a538275ef7c2e662a65"
+"crates/cargo-reins/templates/lints_package.toml" = "sha256:1f939b6ea9581f39a9198fddd55fd397ce20011ee123feebf31c9e325b12f82a"
+"crates/cargo-reins/templates/lints_workspace.toml" = "sha256:3725dc25cea460645b87171819d1e4fbda9d1449b209b9425b7516e7c195b135"
+"crates/cargo-reins/templates/workflow.md" = "sha256:2e44534a5e9c3e1805b191c65eb310d90cd98314ad06824f42eb02b85fd724fe"
 "crates/reins-contracts-macros/Cargo.toml" = "sha256:acdc8336550cca29c1a4a90f7675ce704306122deb7fea99e870662db1428cf4"
 "crates/reins-contracts-macros/src/lib.rs" = "sha256:ba49f12c95114e5135f9553ec7cc0e2faf9fe5e69753b613b66364cef419c47d"
-"crates/reins-contracts/Cargo.toml" = "sha256:55c5f7b47684230d5b25370b941722c7ee7e86b1ce1cc361f3d7ba793306cd1e"
+"crates/reins-contracts/Cargo.toml" = "sha256:e4e92b87c13e327ee2a00bf4f6dea4dad9fb63019b119631486eeb61b288347a"
 "crates/reins-contracts/README.md" = "sha256:98ce2a9c8bfa290aa2a3b36e33433ce86b8fd3773b1fc72aa0b89e514b6cbdc8"
 "crates/reins-contracts/src/lib.rs" = "sha256:d3008b6a73b8314d29309ca64c2f5b2610959b3286d0601f142b5da084dbed51"
 "crates/reins-contracts/tests/contract_macros.rs" = "sha256:ca36abffa1ed76a6028f094bcf4d575cb0a3248e9d1b2d3da402a4a76c54504a"
 "crates/reins-demo/Cargo.toml" = "sha256:6a740ff6021511f84cbb729131bf49ab5ff0099da76cc7e4965faae964d6f841"
 "crates/reins-demo/src/spec_oracle.rs" = "sha256:274954639026e24bb9cab3ab5d151ba7d48e188cf0a747d827e3e7a01c3cea03"
 "crates/reins-demo/tests/spec_equivalence.rs" = "sha256:cedb51cb439f8a1a92da7f899ba4259f8604e34acec75a30118d8336d45281c3"
-"tests/metrics/Cargo.toml" = "sha256:e3b22534bdef08704ee6721ed481ce8b2b7d94e8d7327c3b267f6e6b89294f1c"
-"tests/regression/Cargo.toml" = "sha256:d6de5ff3e69cd88680ac3f6af32cdd7e7914dab9b0e7ed2be2d5bcf1fb7ba968"
-"tests/regression/tests/release_regression.rs" = "sha256:e394eeb14db9821dcc09c4955ebfbd8cb6b88934c56890b92fb5b5e5bf11a600"
+"crates/reins-verus-kernel/Cargo.toml" = "sha256:6038c96bae7eced29dc3b6f3160969a5963f77bba14365eb59b501194a5489e0"
+"crates/reins-verus-kernel/src/spec_codec.rs" = "sha256:70694c95e1e0cbe1efd1aa2fda37998f87c15027670cd2d2cee173bc4ff0abba"
+"crates/reins-verus-kernel/tests/spec_verus_equivalence.rs" = "sha256:6c05a87a8068a39c8ecd1fa3bf4a52e2b57ded8ba3cc826bfd97b45a84ed30af"
+"tests/metrics/Cargo.toml" = "sha256:78d21b5234dd65712e40370080f49e80f2e63439a3340ffb43686a6c33ee97e9"
+"tests/regression/Cargo.toml" = "sha256:45bbd8fc97e8dbb1ebcf1de61c689d6264b9981762c76e70587a1bcd3e0f74f7"
+"tests/regression/tests/release_regression.rs" = "sha256:4b58d6393d70d4fcbc700c28a0385b428c78f960a8bb40dd1c3fe2eddc53ff6d"
 
 [tests]
-count = 29
+count = 38
 names = [
+    "cargo-reins::audit::tests::allows_clean_verus_only_ghost_use_imports",
     "cargo-reins::audit::tests::catches_e2_cfg_attr_ignore_and_dead_cfg_and_expect",
     "cargo-reins::audit::tests::catches_phase2_kani_divergence_vacuous_assume_and_path_escape",
+    "cargo-reins::audit::tests::catches_phase3_verus_divergence_proof_holes_and_trusted_smuggling",
     "cargo-reins::audit::tests::ignores_block_comments_raw_strings_and_valid_cfgs",
     "cargo-reins::config::tests::fail_closed_on_malformed_or_unknown_reins_toml",
     "cargo-reins::lock::tests::loads_both_v1_and_v2_lockfiles",
     "cargo-reins::lock::tests::normalized_sha256_matches_across_crlf_and_lf",
     "cargo-reins::manifest::tests::detects_cap_lints_in_parent_cargo_config",
     "cargo-reins::manifest::tests::detects_member_manifest_detachment",
+    "cargo-reins::manifest::tests::enforces_l3_verus_metadata_and_controlled_lint_relaxation",
     "cargo-reins::metrics_l1::tests::parses_cargo_mutants_outcomes_json",
     "cargo-reins::metrics_l1::tests::parses_llvm_cov_json_and_filters_to_member_src",
     "cargo-reins::verify_l2::tests::fails_closed_when_l2_pub_fn_lacks_contract_or_harness",
     "cargo-reins::verify_l2::tests::matches_free_and_inherent_method_targets_with_generics",
+    "cargo-reins::verify_l3::tests::catches_unverified_pub_fn_outside_verus_and_missing_ensures",
+    "cargo-reins::verify_l3::tests::collects_deterministic_verus_items_for_lockfile",
     "reins-contracts::attribute_contracts_pass_on_valid_inputs",
     "reins-contracts::ensures_catches_early_return_violation_in_debug",
     "reins-contracts::ensures_catches_tail_return_violation_in_debug",
@@ -69,8 +78,12 @@ names = [
     "reins-demo::round_trip_edge_cases",
     "reins-demo::typestate_frame_protocol_works",
     "reins-regression::golden_wire_format_compatibility",
+    "reins-regression::l3_verus_kernel_release_regression",
     "reins-regression::release_smoke_codec_and_frame_pipeline",
     "reins-regression::skills_and_templates_stay_in_sync",
+    "reins-verus-kernel::verus_kernel_differential_equivalence_against_demo_oracle",
+    "reins-verus-kernel::verus_kernel_matches_oracle_on_all_error_and_copy_paths",
+    "reins-verus-kernel::verus_kernel_round_trip_and_compression_edge_cases",
 ]
 
 [kani]
@@ -97,4 +110,29 @@ harnesses = [
     "reins-demo::proof_for_contract::decode_fast::verify_decode_fast_contract",
     "reins-demo::proof_for_contract::encode_fast::verify_encode_fast_contract",
     "reins-demo::proof_for_contract::fnv1a_32::verify_fnv1a_32_contract",
+]
+
+[verus]
+count = 20
+items = [
+    "reins-verus-kernel::exec::decode_verified",
+    "reins-verus-kernel::exec::encode_verified",
+    "reins-verus-kernel::exec::round_trip_verified",
+    "reins-verus-kernel::proof::lemma_copy_back_add",
+    "reins-verus-kernel::proof::lemma_copy_back_doubling_chunk",
+    "reins-verus-kernel::proof::lemma_copy_back_len",
+    "reins-verus-kernel::proof::lemma_copy_back_periodic",
+    "reins-verus-kernel::proof::lemma_copy_back_prefix",
+    "reins-verus-kernel::proof::lemma_copy_back_rle",
+    "reins-verus-kernel::proof::lemma_decode_from_concat",
+    "reins-verus-kernel::proof::lemma_decode_from_shift",
+    "reins-verus-kernel::proof::lemma_decode_spec_append_literal",
+    "reins-verus-kernel::proof::lemma_decode_spec_append_match",
+    "reins-verus-kernel::proof::lemma_match_equals_copy_back",
+    "reins-verus-kernel::proof::lemma_periodic_shift",
+    "reins-verus-kernel::spec::ValidatedEmitter::inv",
+    "reins-verus-kernel::spec::decode_from",
+    "reins-verus-kernel::spec::decode_spec",
+    "reins-verus-kernel::spec::spec_copy_back",
+    "reins-verus-kernel::spec::spec_result_view",
 ]

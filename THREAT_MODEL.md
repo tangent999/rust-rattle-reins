@@ -2,7 +2,7 @@
 
 > Inspired by the honesty and clarity of `anthropics/rattle` (`rattle/docs/THREAT_MODEL.md`, Apache-2.0).
 >
-> **Summary**: `rust-rattle-reins` (Phase 2 / **Tiered Assurance Framework L0–L2**) combines hardened compile-time guardrails (**L0**), differential/property testing + source coverage + mutation testing (**L1**), and Kani native function-contract bounded model checking (**L2**) for standard Cargo projects—while remaining honest that **L2 is bounded verification, not unbounded deductive proof** (planned for L3 / Verus in Phase 3). Local `cargo reins verify` provides fast feedback; **protected Git branches + Required CI checks + `.github/CODEOWNERS` + `reins.lock`** form the actual trust anchor.
+> **Summary**: `rust-rattle-reins` (Phase 3 / **Tiered Assurance Framework L0–L3**) combines hardened compile-time guardrails (**L0**), differential/property testing + source coverage + mutation testing (**L1**), Kani native function-contract bounded model checking (**L2**), and Verus unbounded deductive functional correctness proofs (**L3**) for standard Cargo projects. Local `cargo reins verify` provides fast feedback; **protected Git branches + Required CI checks + `.github/CODEOWNERS` + `reins.lock` (v3)** form the actual trust anchor.
 
 ---
 
@@ -21,17 +21,21 @@ The adversary we design against is a **careless, shortcut-seeking, or reward-hac
   - **P2-B (Vacuous proofs)**: Inserting `kani::assume(...)` inside callee `src/` bodies, writing `kani::assume(false)`, or silencing harness panics via `#[kani::should_panic]`.
   - **P2-C (Coverage evasion)**: Adding uncontracted/unproved `pub fn` items to an L2 crate, or deleting existing `#[kani::proof_for_contract]` harnesses.
   - **P2-D (Out-of-tree module smuggling)**: Using `#[path = "../outside.rs"]` to hide un-audited code outside `scan_dirs`.
+- **L3 Verus deductive-verification bypasses (P3-A..D)**:
+  - **P3-A (Verus-only code divergence)**: Branching executable code on `#[cfg(verus_only)]` / `#[cfg(not(verus_only))]` or internal `#[cfg(verus_keep_ghost*)]` so Verus proves a fake path while runtime executes buggy code.
+  - **P3-B (Proof holes & `#[verus::trusted]` smuggling)**: Inserting `assume(...)`, `admit()`, `axiom fn`, `assume_specification`, `#[verifier::external_body]`, `#[verifier::external]`, `#[verifier::exec_allows_no_decreases_clause]`, or slapping `#[verus::trusted]` on governed `src/` to bypass Verus's `--no-cheating` mode.
+  - **P3-C (Opt-out & inventory stripping)**: Defining a `pub fn` outside `verus! { ... }` (which Verus silently ignores), removing `[package.metadata.verus] verify = true`, adding unchecked public preconditions (`requires`) callable from unverified Rust, or deleting locked `spec fn` / `proof fn` items.
+  - **P3-D (Partial verification flags)**: Invoking Verus with `--no-verify` / `--verify-function` / `--verify-module` to skip failing proofs.
 
 ### Out of Scope
 
 - **A hostile local environment treated as final authority**: Because an AI agent runs with the same local filesystem permissions as `cargo reins`, **no local script alone can be un-bypassable**. Enforcement **must** happen in protected CI + `CODEOWNERS`.
-- **Weak or incorrect specifications/contracts**: If a human-approved `spec_*.rs` oracle or `#[reins::ensures]` clause is too weak (e.g., always returns `true`), compliant code can pass while still being wrong.
-- **Unbounded input bugs beyond Kani unwind bounds** (addressed in Phase 3 via Verus L3).
+- **Weak or incorrect specifications/contracts**: If a human-approved `spec_*.rs` oracle, `#[reins::ensures]` clause, or Verus `spec fn` is too weak (e.g., always returns `true`), compliant code can pass while still being wrong.
 - **Compromised CI runners, GitHub admins, or malicious third-party `crates.io` crates** (dependency auditing via `cargo-deny`/`cargo-vet` is planned for Phase 4).
 
 ---
 
-## 2. What Phase 2 (L0 / L1 / L2) Guarantees
+## 2. What Phase 3 (L0 / L1 / L2 / L3) Guarantees
 
 Assuming the Trusted Computing Base (Section 4) is intact and branch protection is enabled on `main`:
 
@@ -60,32 +64,44 @@ Assuming the Trusted Computing Base (Section 4) is intact and branch protection 
    - Proc-macro attributes in `reins-contracts-macros` expand to Kani's native `#[kani::requires]` / `#[kani::ensures]` / `#[kani::modifies]` (`-Z function-contracts`) under `#[cfg(kani)]` (asserted at call sites, modularly proved via `#[kani::proof_for_contract]` and abstracted via `#[kani::stub_verified]`), to `debug_assert!` across every return path (including early `return`, `?`, and `old(...)` snapshots) in debug/test builds, and to zero instructions in `--release`.
    - Legacy `requires!` / `ensures!` statement macros are deprecated and hardened under `#[cfg(kani)]` to `kani::assert` (eliminating Phase 1's vacuous-assumption hazard).
 9. **Enforced per-`pub fn` Kani contract & proof coverage (`cargo reins audit` / `verify` / `kani`)**:
-   - On ALL platforms (Windows, macOS, Linux), `cargo reins` statically verifies that L2 crates meet `[l2].min_contract_coverage` (`100%` by default) for every non-`spec_*` `pub fn` and locks every Kani harness in `reins.lock` v2.
+   - On ALL platforms (Windows, macOS, Linux), `cargo reins` statically verifies that L2 crates meet `[l2].min_contract_coverage` (`100%` by default) for every non-`spec_*` `pub fn` and locks every Kani harness in `reins.lock` v3.
    - In Linux CI (`Kani L2 Formal Proofs`), `cargo kani -Z function-contracts` exhaustively proves panic-freedom (covering stdlib panics such as `Vec::with_capacity`, `split_at`, `copy_from_slice`, overflow, OOB) and contract compliance for all inputs up to each harness's unwind bound.
+
+### Assurance Level L3 (Deductively Proved via Verus)
+10. **Unbounded functional correctness & panic-freedom (`cargo reins verus`)**:
+    - Dedicated L3 kernel crates (such as `reins-verus-kernel`) prove **unbounded** mathematical equivalence (`ensures spec_result_view(res) == decode_spec(stream@, max_output as nat)` and `decode_spec(out@, input@.len()) == Ok(input@)`) for **all** input lengths using Z3 SMT via `cargo verus verify --package <crate> --fwd-verus-args-to roots -- --no-cheating`, eliminating dead fallback branches while exposing ordinary safe Rust APIs to the rest of the workspace.
+11. **Dual-layer Verus anti-cheating & static API-safety supervision (`P3-A`..`P3-D`)**:
+    - On ALL platforms (zero external tools needed), `cargo reins audit` / `verify` enforces:
+      - `P3-A`: `#[cfg(verus_only)]` restricted strictly to ghost `use` imports (and allow-listed verifier tuning options), `#[cfg(verus_keep_ghost*)]` blocked.
+      - `P3-B`: `assume(...)`, `admit()`, `axiom fn`, `assume_specification`, `#[verifier::external*]`, `#[verifier::assume_*]`, `#[verifier::exec_allows_no_decreases_clause]`, and `#[verus::trusted]` blocked inside governed non-spec `src/` (preventing AI from carving out trusted holes under `--no-cheating`).
+      - `P3-C`: Manifest guard requires `[package.metadata.verus] verify = true` and preserves all non-relaxed `forbid` lints (relaxing ONLY Verus-proved `indexing_slicing` and `arithmetic_side_effects` when opted-in via `[l3]`; `unsafe_code` remains `forbid` unless `[l3].allow_proved_unsafe = true`); static `verify_l3` gate enforces 100% of non-`spec_*` `pub fn`s inside `verus! { ... }` with `ensures`/`returns` and zero unchecked public `requires` (`check_api_safety = true`); `reins.lock` v3 (`[verus]`) locks all `spec fn`, `proof fn`, and verified `pub fn` items.
+      - `P3-D`: `cargo reins verus` always invokes `cargo verus verify` with `--no-cheating` and never permits partial-verification flags.
 
 ---
 
-## 3. Known Limitations (Honest Boundaries of L0–L2)
+## 3. Known Limitations (Honest Boundaries of L0–L3)
 
-1. **Bounded vs. Unbounded Proofs**: Kani (L2) verifies all inputs up to explicit size/unwind bounds (`#[kani::unwind(N)]`). Bugs that only trigger at lengths larger than the bound (e.g., > `MAX_LITERAL_RUN = 128`) are covered by L1 differential tests/fuzzing/mutants, not yet mathematically proved for all `N` until Phase 3 (Verus / L3).
-2. **Heap/Stack OOM**: Like Rattle, Kani models memory safety and arithmetic/slice panics, not host out-of-memory or arbitrary OS stack exhaustion.
-3. **Contract Strength Requires Human Review**: Proving a weak `#[reins::ensures]` proves little; `.github/CODEOWNERS` review of specs and contracts remains essential.
-4. **Third-Party Crates (`crates.io`)**: Workspace lints and L2 proofs do not audit third-party dependencies (treated as trusted axioms; `cargo-deny`/`cargo-vet` planned for Phase 4).
+1. **L2 Bounded vs. L3 Unbounded Scope**: Kani (L2) verifies all inputs up to explicit size/unwind bounds (`#[kani::unwind(N)]`). Unbounded mathematical proofs are provided at L3 (Verus) for small critical kernels (`reins-verus-kernel`), which are intentionally scoped because deductive proofs carry higher authoring cost and pin Verus's Rust toolchain (`1.100.1`) during verification.
+2. **Heap/Stack OOM & Unverified Rust Callers**: Like Rattle and Verus upstream (`verus-guarantees.md`), neither Kani nor Verus rules out host out-of-memory or arbitrary OS stack exhaustion, nor can Verus defend against UB originating in unverified `unsafe` caller code.
+3. **Verus `vstd` Axioms & Rust Compiler Soundness**: Verus L3 proofs verify our crate under `--no-cheating`, relying on `vstd`'s standard-library specifications (`--is-vstd`) matching Verus's pinned `rustc` version (`1.100.1`), plus the soundness of `rustc`, LLVM, and Z3.
+4. **Contract & Spec Strength Requires Human Review**: Proving a weak `#[reins::ensures]` or Verus `spec fn` proves little; `.github/CODEOWNERS` review of `spec_*.rs`, manifests, and public contracts remains essential.
+5. **Third-Party Crates (`crates.io`)**: Workspace lints and L2/L3 proofs do not audit arbitrary third-party dependencies (treated as trusted axioms; `cargo-deny`/`cargo-vet` planned for Phase 4).
 
 ---
 
 ## 4. Trusted Computing Base (TCB)
 
-To trust a green PR merge at L0–L2, you trust:
+To trust a green PR merge at L0–L3, you trust:
 
 | Component | Role |
 |---|---|
 | `rustc`, `clippy`, `rustfmt`, `cargo`, `miri` | Compilation, type/borrow checking, `forbid` lint enforcement, test & UB execution |
-| Kani (`kani-verifier` + CBMC) | Bounded model checking of `-Z function-contracts`, panic-freedom, and harnesses |
-| `cargo-llvm-cov` (`llvm-tools`) & `cargo-mutants` | Coverage instrumentation and automated bug-planting mutation scoring |
+| Kani (`kani-verifier` + CBMC) | Bounded model checking of `-Z function-contracts`, panic-freedom, and harnesses (L2) |
+| Verus (`cargo-verus` + `verus` + `vstd` + Z3 SMT) | Unbounded deductive verification under `--no-cheating` for L3 kernel crates |
+| `cargo-llvm-cov` (`llvm-tools`) & `cargo-mutants` | Coverage instrumentation and automated bug-planting mutation scoring (L1) |
 | GitHub Branch Protection + `CODEOWNERS` + Actions Runners | Prevents bypassing CI, merging without Code Owner approval, or tampering with runner env |
-| `cargo-reins` + `reins-contracts` + `reins-contracts-macros` + locked `Cargo.lock` | AST audit, L2 coverage check, proc-macro contract lowering, lockfile & git diff guards |
-| Human-reviewed files | `Cargo.toml`, `clippy.toml`, `mutants.toml`, `.reins.toml`, `reins.lock`, `.github/`, `**/spec_*.rs`, and public function contracts |
+| `cargo-reins` + `reins-contracts` + `reins-contracts-macros` + locked `Cargo.lock` | AST audit (L0/L2/L3), static coverage checks, proc-macro contract lowering, lockfile v3 & git diff guards |
+| Human-reviewed files | `Cargo.toml` (root & members), `clippy.toml`, `mutants.toml`, `.reins.toml`, `reins.lock`, `.github/`, `**/spec_*.rs`, and public function contracts/specs |
 
 ---
 
@@ -101,6 +117,7 @@ To activate the CI trust anchor on `main`, configure **Settings → Branches →
    - `Verify (windows-latest)`
    - `MSRV Check (Rust 1.88.0)`
    - `Kani L2 Formal Proofs (Ubuntu)`
+   - `Verus L3 Deductive Proofs (Ubuntu)`
    - `L1 Source Coverage Gate (Ubuntu)`
    - `L1 Mutation Testing Gate (Ubuntu)`
    - `Miri UB Verification (Ubuntu)`

@@ -23,6 +23,7 @@ mod lock;
 mod manifest;
 mod metrics_l1;
 mod verify_l2;
+mod verify_l3;
 
 use std::env;
 use std::fs;
@@ -32,11 +33,13 @@ use std::process::ExitCode;
 use crate::audit::run_source_audit;
 use crate::config::{ReinsConfig, WorkspaceInfo, cargo_command, discover_workspace};
 use crate::lock::{
-    LOCK_FILE_NAME, run_tamper_check, verify_kani_inventory, verify_test_inventory, write_lockfile,
+    LOCK_FILE_NAME, run_tamper_check, verify_kani_inventory, verify_test_inventory,
+    verify_verus_inventory, write_lockfile,
 };
 use crate::manifest::run_manifest_and_config_guard;
 use crate::metrics_l1::{run_coverage_gate, run_mutants_gate};
 use crate::verify_l2::{run_kani_verification, run_l2_contract_coverage_audit};
+use crate::verify_l3::{run_l3_verus_coverage_audit, run_verus_verification};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -60,6 +63,7 @@ struct Options {
     force: bool,
     run_miri: bool,
     run_kani: bool,
+    run_verus: bool,
     run_coverage: bool,
     run_mutants: bool,
 }
@@ -119,6 +123,7 @@ fn parse_args() -> Result<Options, String> {
             "--force" => opts.force = true,
             "--miri" => opts.run_miri = true,
             "--kani" => opts.run_kani = true,
+            "--verus" => opts.run_verus = true,
             "--coverage" => opts.run_coverage = true,
             "--mutants" => opts.run_mutants = true,
             "--version" | "-V" => {
@@ -162,19 +167,21 @@ COMMANDS:
     init          Initialize rust-rattle-reins in the current Rust project:
                     - Appends `forbid` lints to Cargo.toml
                     - Generates clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and Agent Skills
-    lock          Generate/update `{LOCK_FILE_NAME}` (protected-file hashes, test & Kani harness inventory)
-    verify        Run the full L0/L2 supervision pipeline (default):
-                    1) AST anti-cheating source audit (`syn`, incl. L2 Kani divergence/assume guards)
-                    2) Manifest lint-inheritance & ancestor `.cargo/config` guard
+    lock          Generate/update `{LOCK_FILE_NAME}` (protected-file hashes, test, Kani & Verus inventories)
+    verify        Run the full L0/L2/L3 supervision pipeline (default):
+                    1) AST anti-cheating source audit (`syn`, incl. L2 Kani & L3 Verus guards)
+                    2) Manifest lint-inheritance, L3 Verus metadata & `.cargo/config` guard
                     3) Protected-file lock (`{LOCK_FILE_NAME}`) & Git tamper check
-                    L2) Static contract & `#[kani::proof_for_contract]` coverage check for L2+ crates
+                    L2) Static contract & `#[kani::proof_for_contract]` coverage check for L2 crates
+                    L3) Static Verus `verus!` & `ensures` coverage check for L3 crates
                     4) Formatting check (`cargo fmt --all -- --check`)
                     5) Strict compile-time gate (`cargo clippy --all-targets -- -D warnings`)
-                    6) Tests with `--include-ignored` + test & Kani harness inventory verification
-    audit         Run static gates only (AST audit, manifest guard, lock/git check, L2 coverage audit)
+                    6) Tests with `--include-ignored` + test, Kani & Verus inventory verification
+    audit         Run static gates only (AST audit, manifest guard, lock/git check, L2/L3 static audits)
     coverage      Run L1 line/region coverage gate via `cargo-llvm-cov`
     mutants       Run L1 mutation testing gate via `cargo-mutants`
     kani          Run L2 Kani formal verification (`cargo kani -Z function-contracts`)
+    verus         Run L3 Verus deductive verification (`cargo verus verify -- --no-cheating`)
     metrics       Run quantitative benchmarks (when `reins-metrics` exists in workspace)
     regression    Run release regression tests (when `reins-regression` exists in workspace)
     help          Show this help message
@@ -190,6 +197,7 @@ FLAGS:
     --in-diff <FILE>    Scope `mutants` to changes in `<FILE>`
     --miri              Also run `cargo +nightly miri test` during `verify`
     --kani              Also run `cargo kani -Z function-contracts` during `verify` (Linux/macOS/WSL2)
+    --verus             Also run `cargo verus verify -- --no-cheating` during `verify` (L3 crates)
     -V, --version       Print version
 "
     );
@@ -269,7 +277,7 @@ fn run_init(ws: &WorkspaceInfo, opts: &Options) -> Result<(), String> {
         }
     }
 
-    // 2. Generate .reins.toml with Phase 2 tiered assurance documentation.
+    // 2. Generate .reins.toml with tiered L0–L3 assurance documentation.
     let reins_toml = "\
 # rust-rattle-reins project governance configuration
 # Protected against silent AI modification by `reins.lock` and `.github/CODEOWNERS`.
@@ -286,8 +294,11 @@ protected_file_prefix = \"spec_\"
 # - \"L1\": L0 + Plain Oracle / Bolero property testing + coverage & mutation gates
 # - \"L2\": L1 + Kani function contracts (`#[reins::requires]`/`#[reins::ensures]`)
 #         with `#[kani::proof_for_contract]` coverage enforcement
+# - \"L3\": L1 + Verus unbounded deductive proofs (`verus!`, `--no-cheating`,
+#         `-V check-api-safety`) for small critical kernels
 # [levels]
 # my-core-crate = \"L2\"
+# my-verus-kernel = \"L3\"
 
 [l1]
 min_line_coverage = 85.0
@@ -298,6 +309,15 @@ mutants_exclude_spec = true
 [l2]
 require_pub_fn_contracts = true
 min_contract_coverage = 100.0
+
+[l3]
+require_pub_fn_specs = true
+min_verified_coverage = 100.0
+forbid_trusted_in_non_spec = true
+check_api_safety = true
+allow_proved_indexing_arithmetic = false
+allow_proved_unsafe = false
+also_require_kani = false
 ";
 
     write_template_file(
@@ -457,10 +477,11 @@ fn run(opts: &Options) -> Result<(), String> {
             let cfg = ReinsConfig::load(&ws)?;
             let data = write_lockfile(&ws, &cfg)?;
             println!(
-                "Updated `{LOCK_FILE_NAME}`: locked {} protected file(s), {} test(s), and {} Kani harness(es).",
+                "Updated `{LOCK_FILE_NAME}`: locked {} protected file(s), {} test(s), {} Kani harness(es), and {} Verus L3 item(s).",
                 data.files.len(),
                 data.tests.len(),
-                data.kani_harnesses.len()
+                data.kani_harnesses.len(),
+                data.verus_items.len()
             );
             println!(
                 "NOTE: `{LOCK_FILE_NAME}` is human-owned and must be reviewed via `.github/CODEOWNERS`."
@@ -471,13 +492,15 @@ fn run(opts: &Options) -> Result<(), String> {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
             run_source_audit(&ws.root, &cfg)?;
-            run_manifest_and_config_guard(&ws)?;
+            run_manifest_and_config_guard(&ws, &cfg)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;
+            run_l3_verus_coverage_audit(&ws, &cfg)?;
             if !opts.allow_spec_edit
                 && let Some(ref lock_data) = lock_opt
             {
                 verify_kani_inventory(&ws, lock_data)?;
+                verify_verus_inventory(&ws, &cfg, lock_data)?;
             }
             println!("\nALL AUDIT CHECKS PASSED.");
             Ok(())
@@ -501,13 +524,23 @@ fn run(opts: &Options) -> Result<(), String> {
             println!("\nL2 KANI FORMAL VERIFICATION PASSED.");
             Ok(())
         }
+        "verus" => {
+            let cfg = ReinsConfig::load(&ws)?;
+            run_source_audit(&ws.root, &cfg)?;
+            run_manifest_and_config_guard(&ws, &cfg)?;
+            run_l3_verus_coverage_audit(&ws, &cfg)?;
+            run_verus_verification(&ws, &cfg)?;
+            println!("\nL3 VERUS DEDUCTIVE VERIFICATION PASSED.");
+            Ok(())
+        }
         "verify" => {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
             run_source_audit(&ws.root, &cfg)?;
-            run_manifest_and_config_guard(&ws)?;
+            run_manifest_and_config_guard(&ws, &cfg)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;
+            run_l3_verus_coverage_audit(&ws, &cfg)?;
 
             run_cargo_step(
                 "[reins 4/6] Checking code formatting (`cargo fmt --all -- --check`)...",
@@ -578,12 +611,13 @@ fn run(opts: &Options) -> Result<(), String> {
             };
             run_cargo_step("  Running doc-tests...", &ws.root, doc_args)?;
 
-            // Gate 6c: Verify no locked tests or Kani harnesses disappeared (E2 / P2-C).
+            // Gate 6c: Verify no locked tests, Kani harnesses, or Verus L3 items disappeared (E2 / P2-C / P3-C).
             if !opts.allow_spec_edit
                 && let Some(ref lock_data) = lock_opt
             {
                 verify_test_inventory(&ws, lock_data)?;
                 verify_kani_inventory(&ws, lock_data)?;
+                verify_verus_inventory(&ws, &cfg, lock_data)?;
             }
 
             if opts.run_coverage {
@@ -597,6 +631,9 @@ fn run(opts: &Options) -> Result<(), String> {
             }
             if opts.run_kani {
                 run_kani_verification(&ws, &cfg)?;
+            }
+            if opts.run_verus {
+                run_verus_verification(&ws, &cfg)?;
             }
 
             println!("\nALL REINS VERIFICATION GATES PASSED.");
@@ -653,7 +690,7 @@ fn run(opts: &Options) -> Result<(), String> {
             Ok(())
         }
         other => Err(format!(
-            "Unknown command: `{other}` (expected `init`, `lock`, `verify`, `audit`, `coverage`, `mutants`, `kani`, `metrics`, `regression`, or `help`)"
+            "Unknown command: `{other}` (expected `init`, `lock`, `verify`, `audit`, `coverage`, `mutants`, `kani`, `verus`, `metrics`, `regression`, or `help`)"
         )),
     }
 }

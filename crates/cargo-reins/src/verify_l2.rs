@@ -13,9 +13,7 @@ use syn::{Attribute, ImplItemFn, ItemFn, ItemImpl, ItemMod, Meta, Type, Visibili
 use crate::audit::{
     collect_rs_files, extract_leading_path_last_ident, has_cfg_with_ident, split_top_level_commas,
 };
-use crate::config::{
-    AssuranceLevel, MemberInfo, ReinsConfig, WorkspaceInfo, cargo_command, normalize_rel_path,
-};
+use crate::config::{MemberInfo, ReinsConfig, WorkspaceInfo, cargo_command, normalize_rel_path};
 
 #[derive(Debug, Clone)]
 struct PubFnRecord {
@@ -381,7 +379,7 @@ pub(crate) fn run_l2_contract_coverage_audit(
     ws: &WorkspaceInfo,
     cfg: &ReinsConfig,
 ) -> Result<(), String> {
-    let l2_members = cfg.crates_at_least(ws, AssuranceLevel::L2);
+    let l2_members = cfg.crates_for_l2_kani(ws);
     if l2_members.is_empty() {
         return Ok(());
     }
@@ -531,7 +529,7 @@ pub(crate) fn run_kani_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Re
         ));
     }
 
-    let l2_members = cfg.crates_at_least(ws, AssuranceLevel::L2);
+    let l2_members = cfg.crates_for_l2_kani(ws);
     let target_packages: Vec<String> = if !l2_members.is_empty() {
         l2_members.iter().map(|m| m.name.clone()).collect()
     } else if ws.root.join("crates/reins-demo").is_dir() {

@@ -5,12 +5,13 @@ members = [
     "crates/reins-contracts",
     "crates/reins-contracts-macros",
     "crates/reins-demo",
+    "crates/reins-verus-kernel",
     "tests/metrics",
     "tests/regression",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -29,7 +30,7 @@ repository = "https://github.com/tangent999/rust-rattle-reins"
 unsafe_code = "forbid"
 unused_must_use = "forbid"
 unreachable_pub = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_only)'] }
 
 [workspace.lints.clippy]
 # Eliminate silent runtime panics & abnormal process termination

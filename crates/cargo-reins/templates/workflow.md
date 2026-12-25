@@ -23,10 +23,11 @@ Work in this order. Rewriting complex optimizations after changing the specifica
    - Boundary validation into `NonEmptySlice` / `BoundedUsize`.
    - Bulk stdlib primitives (`extend_from_slice`, `extend_from_within`, `copy_from_slice`, `resize`).
 
-6. **Audit Silent Fallback Branches & Prove Panic-Freedom (L1 / L2).**
+6. **Audit Silent Fallback Branches & Prove Correctness (L1 / L2 / L3).**
    Forbidding `slice[i]` removes indexing panics, but replacing it with `let Some(x) = slice.get(i) else { return; }` or `saturating_add` can turn broken invariants into silent output corruption, and stdlib calls like `Vec::with_capacity(usize::MAX)` can still panic.
-   - Run `cargo reins coverage` (`cargo-llvm-cov`) to expose uncovered region/fallback branches and refactor them away.
-   - Annotate every `pub fn` in L2 crates with `#[reins::requires]` / `#[reins::ensures]` / `#[reins::modifies]` and write `#[kani::proof_for_contract(...)]` harnesses (`cargo reins kani`) to prove panic-freedom and contract compliance.
+   - **L1**: Run `cargo reins coverage` (`cargo-llvm-cov`) to expose uncovered region/fallback branches and refactor them away.
+   - **L2**: Annotate every `pub fn` in L2 crates with `#[reins::requires]` / `#[reins::ensures]` / `#[reins::modifies]` and write `#[kani::proof_for_contract(...)]` harnesses (`cargo reins kani`) to prove bounded panic-freedom and contract compliance.
+   - **L3**: For small critical kernels (parsers, codecs, financial/protocol state machines), isolate them into an L3 Verus crate (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in `spec_*.rs`, and prove unbounded functional equivalence with `verus!` + `cargo reins verus` (`--no-cheating`)—eliminating dead fallback branches completely.
 
 7. **Optimize in Strict Priority Order (Measure Every Step).**
    1. Algorithm & data layout (AoS -> SoA, cache locality, compact structs)

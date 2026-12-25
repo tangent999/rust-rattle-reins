@@ -15,7 +15,7 @@ default = ["macros"]
 macros = ["dep:reins-contracts-macros"]
 
 [dependencies]
-reins-contracts-macros = { version = "0.2.0", path = "../reins-contracts-macros", optional = true }
+reins-contracts-macros = { version = "0.2.1", path = "../reins-contracts-macros", optional = true }
 
 [lints]
 workspace = true

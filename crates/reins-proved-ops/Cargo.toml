@@ -5,7 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 description = "Human-audited, Verus-specified TCB primitives that lower L3 unbounded deductive proofs directly to zero-bounds-check, zero-zero-fill, LLVM-assume-guided execution."
+keywords = ["verus", "verification", "performance", "zero-check", "bounds-check"]
+categories = ["development-tools::testing", "algorithms"]
 
 [dependencies]
 vstd = "0.0.0-2026-12-20-0236"

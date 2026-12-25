@@ -50,7 +50,7 @@ pub fn copy_doubled_zero_check(src: &[u64]) -> (out: Vec<u64>)
 } // verus!
 ```
 
-See [`skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md`](../../skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md) for full L0–L3 setup templates and all L3+ zero-check optimization patterns.
+See [`skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md`](https://github.com/tangent999/rust-rattle-reins/blob/main/skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md) for full L0–L3 setup templates and all L3+ zero-check optimization patterns.
 
 ## License
 

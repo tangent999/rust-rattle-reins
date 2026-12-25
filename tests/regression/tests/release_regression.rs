@@ -3,9 +3,15 @@
 //! Intended to grow with every release: golden wire-format vectors, cross-crate
 //! integration invariants, and CLI contract checks.
 
-use reins_contracts::{BoundedUsize, NonEmptySlice};
+use reins_contracts::{BoundedUsize, NonEmptySlice, reins};
 use reins_demo::spec_oracle::DEFAULT_MAX_OUTPUT;
 use reins_demo::{DecodeError, FrameBuilder, Sealed, decode_fast, decode_oracle, encode_fast};
+
+#[reins::requires(val < 100)]
+#[reins::ensures(|ret| *ret == val.saturating_add(1))]
+fn regression_contract_fn(val: usize) -> usize {
+    val.saturating_add(1)
+}
 
 #[test]
 fn golden_wire_format_compatibility() {
@@ -44,6 +50,14 @@ fn release_smoke_codec_and_frame_pipeline() {
     assert_eq!(
         decode_fast(&[0x80, 0x00], 16),
         Err(DecodeError::InvalidDistance)
+    );
+    assert_eq!(regression_contract_fn(41), 42);
+    // Regression check: huge capacity hint must never panic (caught by Kani L2 audit).
+    let huge_hint_frame = FrameBuilder::new(usize::MAX);
+    let sealed_empty = huge_hint_frame.seal().expect("empty frame must seal");
+    assert_eq!(
+        FrameBuilder::<Sealed>::verify_wire(sealed_empty.as_bytes()),
+        Some(b"".as_slice())
     );
 }
 

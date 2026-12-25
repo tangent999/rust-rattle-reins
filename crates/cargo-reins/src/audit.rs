@@ -1,6 +1,6 @@
 //! AST-based anti-cheating source auditor powered by `syn` + `proc-macro2`.
 //!
-//! Replaces fragile line-by-line string matching:
+//! Phase 1 (L0) guarantees:
 //! - Properly ignores `//` and nested `/* ... */` comments, raw strings `r#"..."#`,
 //!   and character literals like `'"'`.
 //! - Inspects every crate-level (`#![...]`) and item/stmt/expr (`#[...]`) attribute,
@@ -10,17 +10,30 @@
 //! - Inspects macro invocations (`todo!`, `unimplemented!`, `dbg!`) and recursively
 //!   scans macro token streams so forbidden attributes/macros cannot be smuggled
 //!   inside `macro_rules!`.
+//!
+//! Phase 2 (L1/L2) adversarial anti-cheating guarantees:
+//! - **P2-A (Verification-time code divergence)**: Blocks `#[cfg(kani)]` /
+//!   `#[cfg(not(kani))]` inside non-proof `src/` functions or items, preventing an
+//!   AI from substituting a fake oracle path only during Kani verification.
+//!   Allowed ONLY in `tests/`, `#[cfg(test)]` modules, dedicated `#[cfg(kani)] mod`
+//!   proof modules, functions marked `#[kani::proof]` / `#[kani::proof_for_contract]`,
+//!   or the protected `reins-contracts` macro definition crate itself.
+//! - **P2-B (Vacuous Kani proofs)**: Blocks `kani::assume(...)` outside Kani proof
+//!   harnesses, blocks `kani::assume(false)` everywhere, and blocks
+//!   `#[kani::should_panic]` on proof harnesses.
+//! - **P2-D (Out-of-tree module smuggling)**: Blocks `#[path = "..."]` pointing to
+//!   parent (`..`) or absolute paths outside audited `scan_dirs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
-use syn::{Attribute, Macro, Meta};
+use syn::{Attribute, Expr, ExprCall, ImplItemFn, ItemFn, ItemMod, Lit, Macro, Meta};
 
-use crate::config::{ReinsConfig, normalize_rel_path};
+use crate::config::{ReinsConfig, normalize_rel_path, normalize_slashes};
 
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if !dir.exists() {
         return Ok(());
     }
@@ -47,7 +60,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 /// Runs the AST-based anti-cheating source audit across all governed Rust files.
 pub(crate) fn run_source_audit(root: &Path, cfg: &ReinsConfig) -> Result<(), String> {
     println!(
-        "[reins 1/6] Auditing governed Rust AST ({}) for bypass attempts...",
+        "[reins 1/6] Auditing governed Rust AST ({}) for L0/L2 bypass attempts...",
         cfg.scan_dirs.join(", ")
     );
 
@@ -96,23 +109,74 @@ pub(crate) fn audit_rust_source(rel_path: &str, content: &str) -> Result<Vec<Str
         format!("Failed to parse `{rel_path}` as valid Rust (fail-closed): {err}")
     })?;
 
+    let norm = normalize_slashes(rel_path);
+    let in_test_file = is_test_or_harness_file(&norm);
+    let in_contracts_crate = norm.starts_with("crates/reins-contracts/")
+        || norm.starts_with("crates/reins-contracts-macros/");
+
     let mut visitor = AuditVisitor {
         rel_path,
+        in_test_file,
+        in_contracts_crate,
+        in_test_or_kani_mod_depth: 0,
+        in_kani_harness_fn_depth: 0,
+        allow_cfg_kani_on_current_item: false,
         violations: Vec::new(),
     };
     visitor.visit_file(&syntax_tree);
     Ok(visitor.violations)
 }
 
+fn is_test_or_harness_file(norm_path: &str) -> bool {
+    norm_path.starts_with("tests/")
+        || norm_path.contains("/tests/")
+        || norm_path.starts_with("benches/")
+        || norm_path.contains("/benches/")
+        || norm_path.starts_with("examples/")
+        || norm_path.contains("/examples/")
+}
+
 struct AuditVisitor<'a> {
     rel_path: &'a str,
+    in_test_file: bool,
+    in_contracts_crate: bool,
+    in_test_or_kani_mod_depth: usize,
+    in_kani_harness_fn_depth: usize,
+    allow_cfg_kani_on_current_item: bool,
     violations: Vec<String>,
 }
 
 impl AuditVisitor<'_> {
+    fn in_kani_allowed_context(&self) -> bool {
+        self.in_test_file
+            || self.in_contracts_crate
+            || self.in_test_or_kani_mod_depth > 0
+            || self.in_kani_harness_fn_depth > 0
+    }
+
     fn push_violation(&mut self, line: usize, detail: &str) {
         self.violations
             .push(format!("  - {}:{}: {detail}", self.rel_path, line));
+    }
+
+    fn check_path_attr(&mut self, line: usize, attr: &Attribute) {
+        if let Meta::NameValue(ref nv) = attr.meta
+            && let Expr::Lit(ref expr_lit) = nv.value
+            && let Lit::Str(ref lit_str) = expr_lit.lit
+        {
+            let val = lit_str.value();
+            let norm = val.replace('\\', "/");
+            let is_abs = Path::new(&val).is_absolute() || norm.starts_with('/');
+            let escapes = norm.split('/').any(|seg| seg == "..");
+            if is_abs || escapes {
+                self.push_violation(
+                    line,
+                    &format!(
+                        "forbidden `#[path = \"{val}\"]` escaping module tree (P2-D) -> Keep all modules inside audited workspace directories."
+                    ),
+                );
+            }
+        }
     }
 
     fn inspect_attr_tokens(&mut self, line: usize, tokens: &[TokenTree], via_cfg_attr: bool) {
@@ -149,6 +213,18 @@ impl AuditVisitor<'_> {
                     &format!("forbidden `#[ignore]` attribute{context} -> Do not skip tests."),
                 );
             }
+            "should_panic" => {
+                // `#[kani::should_panic]` suppresses panic verification inside Kani harnesses.
+                // Standard Rust `#[should_panic]` is allowed in unit/integration tests.
+                if path_contains_ident(tokens, "kani") {
+                    self.push_violation(
+                        line,
+                        &format!(
+                            "forbidden `#[kani::should_panic]` attribute{context} -> Do not suppress panic failures in Kani harnesses."
+                        ),
+                    );
+                }
+            }
             "cfg" => {
                 if let Some(TokenTree::Group(group)) = rest.first()
                     && group.delimiter() == Delimiter::Parenthesis
@@ -159,6 +235,18 @@ impl AuditVisitor<'_> {
                             line,
                             &format!(
                                 "forbidden always-false `#[cfg(...)]` predicate{context} -> Do not hide code or failing tests behind dead cfg."
+                            ),
+                        );
+                    }
+                    if !self.in_kani_allowed_context()
+                        && !self.allow_cfg_kani_on_current_item
+                        && predicate_mentions_ident(&inner, "kani")
+                    {
+                        self.push_violation(
+                            line,
+                            &format!(
+                                "forbidden `#[cfg(...kani...)]` in governed `src/` implementation{context} (P2-A) -> \
+                                 Use `#[reins::requires]`/`#[reins::ensures]` attributes or place harnesses inside `#[cfg(kani)] mod` / `tests/`."
                             ),
                         );
                     }
@@ -187,6 +275,27 @@ impl AuditVisitor<'_> {
                 line,
                 "forbidden always-false predicate in `#[cfg_attr(...)]` -> Dead conditional attributes are disallowed.",
             );
+        }
+
+        if !self.in_kani_allowed_context()
+            && !self.allow_cfg_kani_on_current_item
+            && predicate_mentions_ident(predicate, "kani")
+        {
+            let all_are_kani_contract_or_proof = attrs.iter().all(|nested| {
+                extract_leading_path_last_ident(nested).is_some_and(|(id, _)| {
+                    matches!(
+                        id.as_str(),
+                        "proof" | "proof_for_contract" | "stub_verified" | "unwind"
+                    )
+                })
+            });
+            if !all_are_kani_contract_or_proof {
+                self.push_violation(
+                    line,
+                    "forbidden `#[cfg_attr(...kani..., ...)]` in governed `src/` implementation (P2-A) -> \
+                     Use `reins_contracts::reins` attributes instead of custom Kani-only code paths.",
+                );
+            }
         }
 
         for nested_attr in attrs {
@@ -243,6 +352,23 @@ impl AuditVisitor<'_> {
                             ),
                         );
                     }
+                    // Detect `kani::assume(...)` smuggled inside `macro_rules!`.
+                    if name == "kani"
+                        && let Some(TokenTree::Punct(p1)) = tokens.get(idx.saturating_add(1))
+                        && let Some(TokenTree::Punct(p2)) = tokens.get(idx.saturating_add(2))
+                        && p1.as_char() == ':'
+                        && p2.as_char() == ':'
+                        && let Some(TokenTree::Ident(fn_id)) = tokens.get(idx.saturating_add(3))
+                        && fn_id == "assume"
+                        && !self.in_kani_allowed_context()
+                    {
+                        let line = ident.span().start().line;
+                        self.push_violation(
+                            line,
+                            "forbidden `kani::assume(...)` inside macro token stream in governed `src/` (P2-B) -> \
+                             Never assume preconditions inside callee bodies; use `#[reins::requires(...)]`.",
+                        );
+                    }
                 }
                 TokenTree::Group(group) => {
                     self.scan_token_stream(group.stream());
@@ -255,6 +381,120 @@ impl AuditVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for AuditVisitor<'_> {
+    fn visit_item_mod(&mut self, node: &'ast ItemMod) {
+        let is_test_or_kani_mod =
+            has_cfg_with_ident(&node.attrs, "test") || has_cfg_with_ident(&node.attrs, "kani");
+        let prev_allow = self.allow_cfg_kani_on_current_item;
+        if is_test_or_kani_mod {
+            self.allow_cfg_kani_on_current_item = true;
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+            self.allow_cfg_kani_on_current_item = prev_allow;
+
+            self.in_test_or_kani_mod_depth = self.in_test_or_kani_mod_depth.saturating_add(1);
+            if let Some((_, ref items)) = node.content {
+                for item in items {
+                    self.visit_item(item);
+                }
+            }
+            self.in_test_or_kani_mod_depth = self.in_test_or_kani_mod_depth.saturating_sub(1);
+        } else {
+            visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast ItemFn) {
+        let is_kani_harness = has_kani_proof_attr(&node.attrs);
+        let is_test_fn = has_test_attr(&node.attrs);
+        let prev_allow = self.allow_cfg_kani_on_current_item;
+
+        if is_kani_harness || is_test_fn {
+            self.allow_cfg_kani_on_current_item = true;
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+            self.allow_cfg_kani_on_current_item = prev_allow;
+
+            if is_kani_harness {
+                self.in_kani_harness_fn_depth = self.in_kani_harness_fn_depth.saturating_add(1);
+            }
+            self.visit_signature(&node.sig);
+            self.visit_block(&node.block);
+            if is_kani_harness {
+                self.in_kani_harness_fn_depth = self.in_kani_harness_fn_depth.saturating_sub(1);
+            }
+        } else {
+            visit::visit_item_fn(self, node);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
+        let is_kani_harness = has_kani_proof_attr(&node.attrs);
+        let prev_allow = self.allow_cfg_kani_on_current_item;
+
+        if is_kani_harness {
+            self.allow_cfg_kani_on_current_item = true;
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+            self.allow_cfg_kani_on_current_item = prev_allow;
+
+            self.in_kani_harness_fn_depth = self.in_kani_harness_fn_depth.saturating_add(1);
+            self.visit_signature(&node.sig);
+            self.visit_block(&node.block);
+            self.in_kani_harness_fn_depth = self.in_kani_harness_fn_depth.saturating_sub(1);
+        } else {
+            visit::visit_impl_item_fn(self, node);
+        }
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if let Expr::Path(ref expr_path) = *call.func {
+            let segs: Vec<String> = expr_path
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
+            let is_kani_assume = segs.len() >= 2
+                && segs.last().map(String::as_str) == Some("assume")
+                && segs.iter().any(|s| s == "kani");
+
+            if is_kani_assume {
+                let line = expr_path
+                    .path
+                    .segments
+                    .first()
+                    .map_or(1, |s| s.ident.span().start().line);
+
+                let is_literal_false = call.args.first().is_some_and(|arg| {
+                    matches!(
+                        arg,
+                        Expr::Lit(syn::ExprLit {
+                            lit: Lit::Bool(b),
+                            ..
+                        }) if !b.value
+                    )
+                });
+
+                if is_literal_false {
+                    self.push_violation(
+                        line,
+                        "forbidden `kani::assume(false)` (P2-B) -> Trivial vacuous assumptions invalidate formal verification.",
+                    );
+                } else if !self.in_kani_allowed_context() {
+                    self.push_violation(
+                        line,
+                        "forbidden `kani::assume(...)` inside governed `src/` implementation (P2-B) -> \
+                         Preconditions belong on function signatures via `#[reins::requires(...)]`, never as callee-body assumptions.",
+                    );
+                }
+            }
+        }
+        visit::visit_expr_call(self, call);
+    }
+
     fn visit_attribute(&mut self, attr: &'ast Attribute) {
         let line = attr.pound_token.span.start().line;
         if let Some(last_seg) = attr.path().segments.last() {
@@ -278,6 +518,18 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
                         "forbidden `#[ignore]` attribute -> Do not skip tests.",
                     );
                 }
+                "should_panic" => {
+                    let is_kani = attr.path().segments.iter().any(|s| s.ident == "kani");
+                    if is_kani {
+                        self.push_violation(
+                            line,
+                            "forbidden `#[kani::should_panic]` attribute -> Do not suppress panic failures in Kani proof harnesses.",
+                        );
+                    }
+                }
+                "path" => {
+                    self.check_path_attr(line, attr);
+                }
                 "cfg" => {
                     if let Meta::List(ref list) = attr.meta {
                         let inner: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
@@ -285,6 +537,16 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
                             self.push_violation(
                                 line,
                                 "forbidden always-false `#[cfg(...)]` predicate -> Do not hide code or failing tests behind dead cfg.",
+                            );
+                        }
+                        if !self.in_kani_allowed_context()
+                            && !self.allow_cfg_kani_on_current_item
+                            && predicate_mentions_ident(&inner, "kani")
+                        {
+                            self.push_violation(
+                                line,
+                                "forbidden `#[cfg(...kani...)]` in governed `src/` implementation (P2-A) -> \
+                                 Do not diverge behavior under Kani; use `#[reins::requires]`/`#[reins::ensures]` or place harnesses in `#[cfg(kani)] mod` / `tests/`.",
                             );
                         }
                     }
@@ -328,14 +590,107 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
         }
 
         // Also scan tokens inside macro definitions / invocations (prevents smuggling
-        // `#[ignore]` or `todo!()` inside `macro_rules!`).
+        // `#[ignore]`, `todo!()`, or `kani::assume` inside `macro_rules!`).
         self.scan_token_stream(mac.tokens.clone());
         visit::visit_macro(self, mac);
     }
 }
 
+pub(crate) fn has_cfg_with_ident(attrs: &[Attribute], needle: &str) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && matches!(attr.meta, Meta::List(ref list) if {
+                let inner: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+                predicate_mentions_ident(&inner, needle)
+            })
+    })
+}
+
+pub(crate) fn has_kani_proof_attr(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if is_kani_proof_path(attr.path()) {
+            return true;
+        }
+        if attr.path().is_ident("cfg_attr")
+            && let Meta::List(ref list) = attr.meta
+        {
+            let tokens: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+            let parts = split_top_level_commas(&tokens);
+            if let Some((_, nested)) = parts.split_first() {
+                return nested.iter().any(|item| {
+                    extract_leading_path_last_ident(item).is_some_and(|(id, _)| {
+                        matches!(id.as_str(), "proof" | "proof_for_contract")
+                            && path_contains_ident(item, "kani")
+                    })
+                });
+            }
+        }
+        false
+    })
+}
+
+fn has_test_attr(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "test")
+    })
+}
+
+fn is_kani_proof_path(path: &syn::Path) -> bool {
+    let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+    segs.iter().any(|s| s == "kani")
+        && segs
+            .last()
+            .is_some_and(|last| matches!(last.as_str(), "proof" | "proof_for_contract"))
+}
+
+fn path_contains_ident(tokens: &[TokenTree], needle: &str) -> bool {
+    let mut idx: usize = 0;
+    if let (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2))) =
+        (tokens.first(), tokens.get(1))
+        && p1.as_char() == ':'
+        && p2.as_char() == ':'
+    {
+        idx = 2;
+    }
+    while let Some(TokenTree::Ident(id)) = tokens.get(idx) {
+        if id == needle {
+            return true;
+        }
+        idx = idx.saturating_add(1);
+        if let (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2))) =
+            (tokens.get(idx), tokens.get(idx.saturating_add(1)))
+            && p1.as_char() == ':'
+            && p2.as_char() == ':'
+        {
+            idx = idx.saturating_add(2);
+            continue;
+        }
+        break;
+    }
+    false
+}
+
+pub(crate) fn predicate_mentions_ident(tokens: &[TokenTree], needle: &str) -> bool {
+    for tt in tokens {
+        match tt {
+            TokenTree::Ident(id) if id == needle => return true,
+            TokenTree::Group(group) => {
+                let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+                if predicate_mentions_ident(&inner, needle) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Splits a token slice at top-level `,` punctuation.
-fn split_top_level_commas(tokens: &[TokenTree]) -> Vec<&[TokenTree]> {
+pub(crate) fn split_top_level_commas(tokens: &[TokenTree]) -> Vec<&[TokenTree]> {
     let mut out = Vec::new();
     let mut start: usize = 0;
 
@@ -360,7 +715,9 @@ fn split_top_level_commas(tokens: &[TokenTree]) -> Vec<&[TokenTree]> {
 
 /// Extracts the final identifier of a leading Rust path (e.g. `core::prelude::v1::ignore` -> `ignore`)
 /// and returns the remaining tokens after the path.
-fn extract_leading_path_last_ident(tokens: &[TokenTree]) -> Option<(String, &[TokenTree])> {
+pub(crate) fn extract_leading_path_last_ident(
+    tokens: &[TokenTree],
+) -> Option<(String, &[TokenTree])> {
     let mut idx: usize = 0;
     let mut last_ident: Option<String> = None;
 
@@ -494,6 +851,55 @@ mod tests {
     }
 
     #[test]
+    fn catches_phase2_kani_divergence_vacuous_assume_and_path_escape() {
+        let sneaky_src = r#"
+            #[path = "../outside.rs"]
+            mod escaped;
+
+            pub fn decode_fast(x: u8) -> u8 {
+                #[cfg(kani)]
+                {
+                    return 0;
+                }
+                kani::assume(x > 0);
+                x
+            }
+
+            #[cfg(kani)]
+            mod kani_proofs {
+                #[kani::proof]
+                #[kani::should_panic]
+                fn vacuous() {
+                    kani::assume(false);
+                }
+            }
+        "#;
+
+        let violations =
+            audit_rust_source("crates/demo/src/fast.rs", sneaky_src).expect("valid Rust");
+        assert!(
+            violations.iter().any(|v| v.contains("P2-D")),
+            "expected #[path] escape violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("P2-A")),
+            "expected #[cfg(kani)] divergence violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("P2-B")),
+            "expected kani::assume violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("kani::should_panic")),
+            "expected #[kani::should_panic] violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("kani::assume(false)")),
+            "expected kani::assume(false) violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
     fn ignores_block_comments_raw_strings_and_valid_cfgs() {
         let clean = r###"
             /*
@@ -504,11 +910,17 @@ mod tests {
             const RAW: &str = r#"#[allow(clippy::unwrap_used)] #[ignore] todo!()"#;
             const QUOTE: char = '"'; // #[ignore] in comment after char literal
 
-            #[cfg(kani)]
-            fn kani_only() {}
-
-            #[cfg(all(not(kani), debug_assertions))]
+            #[cfg(debug_assertions)]
             fn debug_only() {}
+
+            #[cfg(kani)]
+            mod kani_proofs {
+                #[kani::proof]
+                fn valid_harness() {
+                    let x: u8 = kani::any();
+                    kani::assume(x < 10);
+                }
+            }
 
             #[cfg(test)]
             mod tests {

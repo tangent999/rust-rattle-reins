@@ -6,9 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-description = "Zero-dependency, #![no_std], cross-platform contract macros (`requires!`, `ensures!`, `invariant!`) and invariant newtypes for AI-governed Rust."
+description = "Cross-platform `#![no_std]` contract attributes (`#[requires]`, `#[ensures]`, `#[modifies]`), loop invariants, and invariant newtypes for AI-governed Rust and Kani."
 keywords = ["contracts", "verification", "kani", "no-std", "invariants"]
 categories = ["no-std", "development-tools::testing"]
+
+[features]
+default = ["macros"]
+macros = ["dep:reins-contracts-macros"]
+
+[dependencies]
+reins-contracts-macros = { version = "0.2.0", path = "../reins-contracts-macros", optional = true }
 
 [lints]
 workspace = true

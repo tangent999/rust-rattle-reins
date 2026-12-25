@@ -1,0 +1,22 @@
+# rust-rattle-reins repository governance configuration
+# Protected against silent AI modification by `reins.lock` and `.github/CODEOWNERS`.
+
+protected_file_prefix = "spec_"
+
+# Per-crate Assurance Levels (unlisted workspace crates default to "L0"):
+# - "L0": Hardened compile-time guardrail + AST/lock/CI supervision
+# - "L1": L0 + Plain Oracle / Bolero property tests + coverage & mutation gates
+# - "L2": L1 + Kani function contracts (`#[reins::requires]`/`#[reins::ensures]`)
+#         with 100% `pub fn` `#[kani::proof_for_contract]` coverage
+[levels]
+reins-demo = "L2"
+
+[l1]
+min_line_coverage = 85.0
+min_region_coverage = 80.0
+min_mutation_score = 80.0
+mutants_exclude_spec = true
+
+[l2]
+require_pub_fn_contracts = true
+min_contract_coverage = 100.0

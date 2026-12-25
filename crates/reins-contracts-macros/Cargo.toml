@@ -1,0 +1,22 @@
+[package]
+name = "reins-contracts-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Procedural contract attribute macros (`#[requires]`, `#[ensures]`, `#[modifies]`) for `reins-contracts`, targeting Kani native function contracts and zero-overhead release builds."
+keywords = ["contracts", "verification", "kani", "proc-macro", "invariants"]
+categories = ["development-tools::testing", "no-std"]
+
+[lib]
+proc-macro = true
+test = false
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "visit-mut"] }
+
+[lints]
+workspace = true

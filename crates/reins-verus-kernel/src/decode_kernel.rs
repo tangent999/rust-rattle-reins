@@ -2,14 +2,20 @@
 //!
 //! Proves bit-exact equivalence to [`crate::spec_codec::decode_spec`] for **all**
 //! input byte slices of arbitrary length and **all** `max_output: usize` values,
-//! including all three error variants and fast copy paths (RLE fill,
-//! non-overlapping copy, and exponential-doubling overlapping copy).
+//! including all three error variants and bulk fast copy paths:
+//! - Bulk `Vec::extend_from_slice` for literal runs (`memcpy`).
+//! - Bulk `Vec::resize` for RLE repetition (`distance == 1`, `memset`).
+//! - Bulk `slice::copy_within` for non-overlapping (`distance >= match_len`) and
+//!   exponential-doubling overlapping matches (`1 < distance < match_len`).
 
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 use crate::spec_codec::{DecodeError, MIN_MATCH_LEN};
 #[cfg(verus_only)]
 use crate::spec_codec::{decode_from, decode_spec, spec_copy_back, spec_result_view};
+#[cfg(verus_only)]
+use vstd::std_specs::slice::copy_within_result;
 
 verus! {
 
@@ -229,14 +235,49 @@ pub proof fn lemma_copy_back_doubling_chunk(
     }
 }
 
+/// Connects `slice::copy_within(start..start + take, dest)` on a buffer of length `>= dest + take`
+/// to appending `prefix[start..start + take]` onto `prefix = buf[..dest]`.
+proof fn lemma_copy_within_extends_prefix(
+    buf: Seq<u8>,
+    start: int,
+    take: int,
+    dest: int,
+)
+    requires
+        0 <= start,
+        0 <= take,
+        start + take <= dest,
+        dest + take <= buf.len(),
+    ensures
+        copy_within_result(buf, start, start + take, dest).subrange(0, dest + take)
+            =~= buf.subrange(0, dest) + buf.subrange(start, start + take),
+{
+    let after = copy_within_result(buf, start, start + take, dest);
+    let lhs = after.subrange(0, dest + take);
+    let rhs = buf.subrange(0, dest) + buf.subrange(start, start + take);
+    assert(lhs.len() == dest + take);
+    assert(rhs.len() == dest + take);
+    assert forall|i: int| 0 <= i < dest + take implies lhs[i] == rhs[i] by {
+        assert(lhs[i] == after[i]);
+        if i < dest {
+            assert(after[i] == buf[i]);
+            assert(rhs[i] == buf[i]);
+        } else {
+            assert(dest <= i && i < dest + take);
+            assert(after[i] == buf[start + (i - dest)]);
+            assert(rhs[i] == buf[start + (i - dest)]);
+        }
+    }
+}
+
 /// Fast, unbounded Verus-proved decoder mathematically identical to [`decode_spec`].
 ///
-/// Uses:
-/// - Verified direct slice indexing (no dead fallback branches).
-/// - RLE fast path (`distance == 1`).
-/// - Non-overlapping bulk copy (`distance >= match_len`).
-/// - Exponential-doubling copy for overlapping matches (`1 < distance < match_len`),
-///   proved equivalent to byte-by-byte [`spec_copy_back`] via [`lemma_copy_back_doubling_chunk`].
+/// Uses bulk standard-library memory primitives proved via `vstd`:
+/// - `Vec::extend_from_slice` (`memcpy`) for literal runs.
+/// - `Vec::resize` (`memset`) for RLE repetition (`distance == 1`).
+/// - `Vec::resize` + `slice::copy_within` (`memmove`) for non-overlapping and
+///   exponential-doubling overlapping matches, proved bit-exact against
+///   [`spec_copy_back`] via [`lemma_copy_back_doubling_chunk`].
 pub fn decode_verified(stream: &[u8], max_output: usize) -> (res: Result<Vec<u8>, DecodeError>)
     ensures
         spec_result_view(res) == decode_spec(stream@, max_output as nat),
@@ -272,24 +313,22 @@ pub fn decode_verified(stream: &[u8], max_output: usize) -> (res: Result<Vec<u8>
             }
 
             let lit_start: usize = pos + 1;
+            let lit_end: usize = lit_start + literal_len;
             let ghost out_before = out@;
-            let mut k: usize = 0;
-            while k < literal_len
-                invariant
-                    0 <= k <= literal_len,
-                    lit_start == pos + 1,
-                    lit_start + literal_len <= stream@.len(),
-                    out_before.len() + literal_len <= max_output,
-                    out@ =~= out_before + stream@.subrange(lit_start as int, (lit_start + k) as int),
-                decreases literal_len - k,
-            {
-                out.push(stream[lit_start + k]);
-                assert(stream@.subrange(lit_start as int, (lit_start + k + 1) as int)
-                    =~= stream@.subrange(lit_start as int, (lit_start + k) as int)
-                        .push(stream@[(lit_start + k) as int]));
-                k += 1;
+            let lit_slice = slice_subrange(stream, lit_start, lit_end);
+            out.extend_from_slice(lit_slice);
+            proof {
+                assert(lit_slice@ =~= stream@.subrange(lit_start as int, lit_end as int));
+                assert forall|i: int| 0 <= i < out@.len() implies #[trigger]
+                    out@[i] == (out_before + lit_slice@)[i]
+                by {
+                    if i >= out_before.len() {
+                        assert(cloned::<u8>(lit_slice@[i - out_before.len()], out@[i]));
+                    }
+                };
+                assert(out@ =~= out_before + stream@.subrange(lit_start as int, lit_end as int));
             }
-            pos = lit_start + literal_len;
+            pos = lit_end;
         } else {
             let match_len: usize = usize::from(tag & 0x7Fu8) + MIN_MATCH_LEN;
             if pos + 1 >= stream.len() {
@@ -304,125 +343,149 @@ pub fn decode_verified(stream: &[u8], max_output: usize) -> (res: Result<Vec<u8>
                 return Err(DecodeError::OutputLimitExceeded);
             }
 
-            let start: usize = out.len() - distance;
+            let old_len: usize = out.len();
+            let target_len: usize = old_len + match_len;
+            let start: usize = old_len - distance;
             let ghost out_before = out@;
 
             if distance == 1 {
-                // RLE fast path: repeat the single previous byte `match_len` times.
+                // RLE fast path: bulk `memset` via `Vec::resize`.
                 let byte = out[start];
-                let mut k: usize = 0;
-                while k < match_len
-                    invariant
-                        0 <= k <= match_len,
-                        out_before.len() >= 1,
-                        start == out_before.len() - 1,
-                        byte == out_before[out_before.len() - 1],
-                        out_before.len() + match_len <= max_output,
-                        out@ =~= out_before + Seq::new(k as nat, |_i: int| byte),
-                    decreases match_len - k,
-                {
-                    out.push(byte);
-                    assert(Seq::new((k + 1) as nat, |_i: int| byte)
-                        =~= Seq::new(k as nat, |_i: int| byte).push(byte));
-                    k += 1;
-                }
+                out.resize(target_len, byte);
                 proof {
+                    let expected = out_before + Seq::new(match_len as nat, |_i: int| byte);
+                    assert(out@.len() == expected.len());
+                    assert forall|i: int| 0 <= i < out@.len() implies #[trigger] out@[i] == expected[i] by {
+                        if i < out_before.len() {
+                            assert(out@[..out_before.len() as int][i] == out_before[i]);
+                        } else {
+                            assert(cloned::<u8>(byte, out@[i]));
+                        }
+                    };
+                    assert(out@ =~= expected);
                     lemma_copy_back_rle(out_before, match_len as nat);
                 }
             } else if distance >= match_len {
-                // Non-overlapping match: copy directly from fixed source window `start..start+match_len`.
-                let mut k: usize = 0;
-                while k < match_len
-                    invariant
-                        0 <= k <= match_len,
-                        1 <= distance <= out_before.len(),
-                        match_len <= distance,
-                        start == out_before.len() - distance,
-                        out_before.len() + match_len <= max_output,
-                        out@ =~= out_before + out_before.subrange(start as int, (start + k) as int),
-                    decreases match_len - k,
-                {
-                    let b = out[start + k];
-                    assert(b == out_before[(start + k) as int]);
-                    out.push(b);
-                    assert(out_before.subrange(start as int, (start + k + 1) as int)
-                        =~= out_before.subrange(start as int, (start + k) as int).push(b));
-                    k += 1;
-                }
+                // Non-overlapping match: single bulk copy via `resize` + `copy_within`.
+                out.resize(target_len, 0u8);
                 proof {
-                    lemma_copy_back_doubling_chunk(out_before, start as nat, distance as nat, 1, match_len as nat);
+                    assert(out@.subrange(0, old_len as int) =~= out_before);
+                }
+                let ghost resized = out@;
+                out.copy_within(start..(start + match_len), old_len);
+                proof {
+                    assert(out@ == copy_within_result(
+                        resized,
+                        start as int,
+                        (start + match_len) as int,
+                        old_len as int,
+                    ));
+                    lemma_copy_within_extends_prefix(
+                        resized,
+                        start as int,
+                        match_len as int,
+                        old_len as int,
+                    );
+                    assert(resized.subrange(0, old_len as int) =~= out_before);
+                    assert(resized.subrange(start as int, (start + match_len) as int)
+                        =~= out_before.subrange(start as int, (start + match_len) as int));
+                    assert(out@.subrange(0, target_len as int) =~= out@);
+                    assert(out@ =~= out_before + out_before.subrange(start as int, (start + match_len) as int));
+                    lemma_copy_back_doubling_chunk(
+                        out_before,
+                        start as nat,
+                        distance as nat,
+                        1,
+                        match_len as nat,
+                    );
                 }
             } else {
-                // Overlapping match: exponential-doubling chunks proved bit-exact against `spec_copy_back`.
-                let mut remaining: usize = match_len;
+                // Overlapping match: single `resize` + O(log(match_len)) bulk doubling `copy_within`.
+                out.resize(target_len, 0u8);
+                proof {
+                    assert(out@.subrange(0, old_len as int) =~= out_before);
+                }
+                let out_slice = out.as_mut_slice();
+                let mut written: usize = 0;
                 let mut chunk_size: usize = distance;
                 let ghost mut q: nat = 1;
-                let ghost mut copied: nat = 0;
 
-                while remaining > 0
+                while written < match_len
                     invariant
                         1 <= distance <= out_before.len(),
                         start == out_before.len() - distance,
-                        copied + remaining == match_len,
-                        out_before.len() + match_len <= max_output,
-                        out@ =~= spec_copy_back(out_before, distance as nat, copied),
-                        out@.len() == out_before.len() + copied,
+                        old_len == out_before.len(),
+                        target_len == old_len + match_len,
+                        out_slice@.len() == target_len,
+                        0 <= written <= match_len,
+                        out_slice@.subrange(0, (old_len + written) as int)
+                            =~= spec_copy_back(out_before, distance as nat, written as nat),
                         q >= 1,
-                        remaining > 0 ==> chunk_size as nat == q * (distance as nat),
-                        remaining > 0 ==> out@.len() == start + q * (distance as nat),
-                        forall|i: int| start + distance <= i < out@.len() ==> #[trigger] out@[i] == out@[i - distance],
-                    decreases remaining,
+                        written < match_len ==> chunk_size as nat == q * (distance as nat),
+                        written < match_len ==> (old_len + written) as nat == start + q * (distance as nat),
+                        forall|i: int| start + distance <= i < old_len + written
+                            ==> #[trigger] out_slice@[i] == out_slice@[i - distance],
+                    decreases match_len - written,
                 {
+                    let remaining: usize = match_len - written;
                     let take: usize = if remaining < chunk_size {
                         remaining
                     } else {
                         chunk_size
                     };
-                    let ghost step_before = out@;
-                    let mut k: usize = 0;
-                    while k < take
-                        invariant
-                            0 <= k <= take,
-                            take <= chunk_size,
-                            start + take <= step_before.len(),
-                            step_before.len() + take <= max_output,
-                            out@ =~= step_before + step_before.subrange(start as int, (start + k) as int),
-                        decreases take - k,
-                    {
-                        let b = out[start + k];
-                        assert(b == step_before[(start + k) as int]);
-                        out.push(b);
-                        assert(step_before.subrange(start as int, (start + k + 1) as int)
-                            =~= step_before.subrange(start as int, (start + k) as int).push(b));
-                        k += 1;
-                    }
+                    let dest: usize = old_len + written;
+                    let ghost before_buf = out_slice@;
+                    let ghost prefix_before = before_buf.subrange(0, dest as int);
+                    out_slice.copy_within(start..(start + take), dest);
                     proof {
+                        assert(out_slice@ == copy_within_result(
+                            before_buf,
+                            start as int,
+                            (start + take) as int,
+                            dest as int,
+                        ));
+                        lemma_copy_within_extends_prefix(
+                            before_buf,
+                            start as int,
+                            take as int,
+                            dest as int,
+                        );
+                        assert(before_buf.subrange(start as int, (start + take) as int)
+                            =~= prefix_before.subrange(start as int, (start + take) as int));
+                        assert(out_slice@.subrange(0, (dest + take) as int)
+                            =~= prefix_before + prefix_before.subrange(start as int, (start + take) as int));
                         lemma_copy_back_doubling_chunk(
-                            step_before,
+                            prefix_before,
                             start as nat,
                             distance as nat,
                             q,
                             take as nat,
                         );
-                        lemma_copy_back_add(out_before, distance as nat, copied, take as nat);
-                        lemma_copy_back_len(out_before, distance as nat, copied + (take as nat));
+                        lemma_copy_back_add(out_before, distance as nat, written as nat, take as nat);
+                        lemma_copy_back_len(out_before, distance as nat, (written + take) as nat);
+                        let extended = out_slice@.subrange(0, (dest + take) as int);
+                        assert forall|i: int| start + distance <= i < dest + take
+                            implies #[trigger] out_slice@[i] == out_slice@[i - distance]
+                        by {
+                            assert(out_slice@[i] == extended[i]);
+                            assert(out_slice@[i - distance] == extended[i - distance]);
+                        };
                     }
-                    remaining -= take;
-                    proof {
-                        copied = copied + (take as nat);
-                    }
-                    if remaining > 0 {
-                        // Only reached when `take == chunk_size < remaining`, so `2 * chunk_size`
-                        // fits in `out.len() <= max_output <= usize::MAX`.
+                    written += take;
+                    if written < match_len {
                         assert(take == chunk_size);
-                        assert(chunk_size + chunk_size == out@.len() - start);
+                        assert(chunk_size + chunk_size == (old_len + written) - start);
                         chunk_size = chunk_size + chunk_size;
                         proof {
-                            assert((2 * q) * (distance as nat) == q * (distance as nat) + q * (distance as nat))
+                            assert((2 * q) * (distance as nat)
+                                == q * (distance as nat) + q * (distance as nat))
                                 by (nonlinear_arith);
                             q = 2 * q;
                         }
                     }
+                }
+                proof {
+                    assert(out@.subrange(0, target_len as int) =~= out@);
                 }
             }
 

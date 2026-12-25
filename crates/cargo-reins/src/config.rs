@@ -26,7 +26,7 @@ pub(crate) enum AssuranceLevel {
     /// L1 + Kani native function contracts (`#[reins::requires]`/`#[reins::ensures]`)
     /// with per-`pub fn` `#[kani::proof_for_contract]` coverage enforcement.
     L2,
-    /// L1 + Verus unbounded deductive proofs (`verus!`, `--no-cheating`, `-V check-api-safety`).
+    /// L1 + Verus unbounded deductive proofs (`verus!`, `--no-cheating`, static API safety guard).
     L3,
 }
 

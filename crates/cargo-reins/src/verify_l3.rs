@@ -11,10 +11,11 @@ use std::process::Command;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
-use syn::{Attribute, ImplItemFn, ItemFn, ItemImpl, ItemMacro, ItemMod, Type, Visibility};
+use syn::{ImplItemFn, ItemFn, ItemImpl, ItemMacro, ItemMod, Type, Visibility};
 
 use crate::audit::{
-    collect_rs_files, extract_leading_path_last_ident, has_cfg_with_ident, split_top_level_commas,
+    cfg_predicate_requires_any_of, collect_rs_files, extract_leading_path_last_ident,
+    has_positive_cfg_gate,
 };
 use crate::config::{
     MemberInfo, ReinsConfig, WorkspaceInfo, apply_fallback_tmp_if_needed, normalize_rel_path,
@@ -73,6 +74,7 @@ struct VerusFileCollector<'a> {
     rel_path: &'a str,
     in_spec_file: bool,
     current_impl_type: Option<String>,
+    in_trait_impl: bool,
     skip_depth: usize,
     verus_items: Vec<VerusItemRecord>,
     unverified_pub_fns: Vec<UnverifiedPubFn>,
@@ -312,9 +314,7 @@ fn attr_tokens_is_test_or_kani_cfg(tokens: &[TokenTree]) -> bool {
         && g.delimiter() == Delimiter::Parenthesis
     {
         let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-        return inner
-            .iter()
-            .any(|t| matches!(t, TokenTree::Ident(id) if id == "test" || id == "kani"));
+        return cfg_predicate_requires_any_of(&inner, &["test", "kani"]);
     }
     false
 }
@@ -401,32 +401,6 @@ fn skip_to_item_end(tokens: &[TokenTree], start: usize) -> usize {
     idx
 }
 
-fn has_verus_verify_attr(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if let Some(last) = attr.path().segments.last()
-            && matches!(
-                last.ident.to_string().as_str(),
-                "verus_spec" | "verus_verify"
-            )
-        {
-            return true;
-        }
-        if attr.path().is_ident("cfg_attr")
-            && let syn::Meta::List(ref list) = attr.meta
-        {
-            let tokens: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
-            let parts = split_top_level_commas(&tokens);
-            if let Some((_, nested)) = parts.split_first() {
-                return nested.iter().any(|item| {
-                    extract_leading_path_last_ident(item)
-                        .is_some_and(|(id, _)| matches!(id.as_str(), "verus_spec" | "verus_verify"))
-                });
-            }
-        }
-        false
-    })
-}
-
 fn extract_type_base_ident(ty: &Type) -> Option<String> {
     match ty {
         Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()),
@@ -436,8 +410,7 @@ fn extract_type_base_ident(ty: &Type) -> Option<String> {
 
 impl<'ast> Visit<'ast> for VerusFileCollector<'_> {
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        let is_test_or_kani =
-            has_cfg_with_ident(&node.attrs, "test") || has_cfg_with_ident(&node.attrs, "kani");
+        let is_test_or_kani = has_positive_cfg_gate(&node.attrs, &["test", "kani"]);
         if is_test_or_kani {
             self.skip_depth = self.skip_depth.saturating_add(1);
             visit::visit_item_mod(self, node);
@@ -448,27 +421,34 @@ impl<'ast> Visit<'ast> for VerusFileCollector<'_> {
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
-        if self.skip_depth > 0
-            || has_cfg_with_ident(&node.attrs, "test")
-            || has_cfg_with_ident(&node.attrs, "kani")
-            || node.trait_.is_some()
-        {
+        if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
-        let prev = self.current_impl_type.take();
-        self.current_impl_type = extract_type_base_ident(&node.self_ty);
+        let prev_ty = self.current_impl_type.take();
+        let prev_trait = self.in_trait_impl;
+        let base_ty = extract_type_base_ident(&node.self_ty);
+        if let Some((_, ref trait_path, _)) = node.trait_ {
+            let trait_name = trait_path
+                .segments
+                .last()
+                .map_or_else(|| String::from("Trait"), |s| s.ident.to_string());
+            let ty_label = base_ty.unwrap_or_else(|| String::from("_"));
+            self.current_impl_type = Some(format!("<{ty_label} as {trait_name}>"));
+            self.in_trait_impl = true;
+        } else {
+            self.current_impl_type = base_ty;
+            self.in_trait_impl = false;
+        }
         visit::visit_item_impl(self, node);
-        self.current_impl_type = prev;
+        self.current_impl_type = prev_ty;
+        self.in_trait_impl = prev_trait;
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
-        if self.skip_depth > 0
-            || has_cfg_with_ident(&node.attrs, "test")
-            || has_cfg_with_ident(&node.attrs, "kani")
-        {
+        if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
-        if matches!(node.vis, Visibility::Public(_)) && !has_verus_verify_attr(&node.attrs) {
+        if matches!(node.vis, Visibility::Public(_)) {
             let name = node.sig.ident.to_string();
             let line = node.sig.fn_token.span.start().line;
             self.unverified_pub_fns.push(UnverifiedPubFn {
@@ -480,13 +460,12 @@ impl<'ast> Visit<'ast> for VerusFileCollector<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-        if self.skip_depth > 0
-            || has_cfg_with_ident(&node.attrs, "test")
-            || has_cfg_with_ident(&node.attrs, "kani")
-        {
+        if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
-        if matches!(node.vis, Visibility::Public(_)) && !has_verus_verify_attr(&node.attrs) {
+        // In an L3 crate, BOTH `pub fn` inherent methods AND trait impl methods
+        // outside `verus! { ... }` are reachable public entry points and must be rejected.
+        if self.in_trait_impl || matches!(node.vis, Visibility::Public(_)) {
             let bare = node.sig.ident.to_string();
             let line = node.sig.fn_token.span.start().line;
             let display_name = match &self.current_impl_type {
@@ -554,6 +533,7 @@ fn analyze_l3_member(
             rel_path: &rel,
             in_spec_file,
             current_impl_type: None,
+            in_trait_impl: false,
             skip_depth: 0,
             verus_items: Vec::new(),
             unverified_pub_fns: Vec::new(),
@@ -805,8 +785,11 @@ fn verus_command(root: &Path, cargo_verus_bin: &Path) -> Command {
 /// Runs Verus deductive verification (`cargo verus verify --package <pkg> -- --no-cheating`)
 /// across all `L3` crates declared in `.reins.toml`.
 ///
-/// Enforces `--no-cheating` (and `-V check-api-safety` when enabled in `[l3]`)
-/// and never allows partial-verification bypass flags (`--no-verify`, `--verify-function`).
+/// Enforces `--no-cheating` and never allows partial-verification bypass flags
+/// (`--no-verify`, `--verify-function`). Public API safety (forbidding unchecked
+/// public `requires` clauses) is enforced statically by [`run_l3_verus_coverage_audit`]
+/// when `[l3].check_api_safety = true` (since Verus upstream's `-V check-api-safety`
+/// currently flags `vstd::std_specs::vec::vec_index` in `vstd`).
 pub(crate) fn run_verus_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<(), String> {
     println!(
         "[reins L3] Running Verus deductive verifier (`cargo verus verify -- --no-cheating`)..."
@@ -901,6 +884,21 @@ mod tests {
             pub fn sneaky_outside_verus(x: u8) -> u8 {
                 x
             }
+
+            #[cfg(not(test))]
+            pub fn sneaky_not_test_outside_verus(x: u8) -> u8 {
+                x
+            }
+
+            pub trait SneakyTrait {
+                fn unverified_trait_method(&self, x: u8) -> u8;
+            }
+            pub struct SneakyStruct;
+            impl SneakyTrait for SneakyStruct {
+                fn unverified_trait_method(&self, x: u8) -> u8 {
+                    x
+                }
+            }
             "#,
         )
         .expect("write lib.rs");
@@ -925,6 +923,8 @@ mod tests {
         let err = run_l3_verus_coverage_audit(&ws, &cfg)
             .expect_err("unverified pub fn outside verus! and missing ensures must fail");
         assert!(err.contains("sneaky_outside_verus"), "err: {err}");
+        assert!(err.contains("sneaky_not_test_outside_verus"), "err: {err}");
+        assert!(err.contains("unverified_trait_method"), "err: {err}");
         assert!(err.contains("missing_spec_fn"), "err: {err}");
         assert!(err.contains("P3-C"), "err: {err}");
 

@@ -11,9 +11,10 @@
 //!   separating an untrusted match-search heuristic from a narrow verified
 //!   emitter, plus the composed round-trip theorem (`round_trip_verified`).
 //!
-//! Verified via `cargo reins verus` (`cargo verus verify -- --no-cheating -V check-api-safety`),
-//! with zero `unsafe`, zero `assume`, zero `admit`, zero `external_body`, and zero
-//! `#[verus::trusted]` holes. Exposes ordinary safe Rust APIs to the rest of the workspace.
+//! Verified via `cargo reins verus` (`cargo verus verify -- --no-cheating`, plus
+//! static `check_api_safety` enforcement in `cargo reins`), with zero `unsafe`,
+//! zero `assume`, zero `admit`, zero `external_body`, and zero `#[verus::trusted]`
+//! holes. Exposes ordinary safe Rust APIs to the rest of the workspace.
 
 pub mod decode_kernel;
 pub mod encode_kernel;

@@ -340,8 +340,14 @@ pub(crate) fn run_coverage_gate(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
+            let extra_hint = if stderr.contains("profiler_builtins") {
+                "\nHint: The `windows-gnu` toolchain does not ship LLVM's `profiler_builtins` runtime.\n\
+                 Run coverage with `windows-msvc` (`rustup default stable-x86_64-pc-windows-msvc` + `rustup component add llvm-tools-preview`), WSL2, Linux, or macOS."
+            } else {
+                ""
+            };
             return Err(format!(
-                "`cargo llvm-cov` failed for `{}`:\n{}",
+                "`cargo llvm-cov` failed for `{}`:\n{}{extra_hint}",
                 member.name,
                 stderr.trim()
             ));

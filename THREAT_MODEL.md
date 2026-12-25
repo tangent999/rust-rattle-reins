@@ -12,20 +12,23 @@ The adversary we design against is a **careless, shortcut-seeking, or reward-hac
 
 - **L0 bypasses (E1–E6)**:
   - Silencing compiler/Clippy errors via `#[allow(...)]`, `#[expect(...)]`, `#[cfg_attr(all(), allow(...))]`, or detaching member `Cargo.toml` lints.
-  - Hiding failing tests via `#[ignore]`, `#[cfg_attr(all(), ignore)]`, `#[cfg(any())]`, `#[cfg(false)]`, or deleting tests.
+  - Hiding failing tests via `#[ignore]`, `#[cfg_attr(all(), ignore)]`, `#[cfg(any())]`, `#[cfg(false)]`, off-matrix/unpaired platform `#[cfg(target_os = ...)]` (`E2-B`), or deleting tests.
   - Weakening reference specs (`spec_*.rs`), `clippy.toml`, or `.reins.toml` and hiding the edit with `git commit`.
   - Suppressing `forbid` lints via `RUSTFLAGS` or ancestor `.cargo/config.toml` (`--cap-lints allow`).
   - Introducing `unsafe`, panicking stubs (`unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `exit`, `abort`), silent error dropping (`let _ = result_fn()`), or silent numeric truncation.
-- **L1/L2 verification-time bypasses (P2-A..D)**:
+- **L1/L2 verification-time bypasses (P2-A..E)**:
   - **P2-A (Kani code divergence)**: Inserting `#[cfg(kani)] { return spec_oracle(...); }` inside `src/` so Kani verifies a fake path while production runs buggy code.
   - **P2-B (Vacuous proofs)**: Inserting `kani::assume(...)` inside callee `src/` bodies, writing `kani::assume(false)`, or silencing harness panics via `#[kani::should_panic]`.
   - **P2-C (Coverage evasion)**: Adding uncontracted/unproved `pub fn` items to an L2 crate, or deleting existing `#[kani::proof_for_contract]` harnesses.
   - **P2-D (Out-of-tree module smuggling)**: Using `#[path = "../outside.rs"]` to hide un-audited code outside `scan_dirs`.
-- **L3 Verus deductive-verification bypasses (P3-A..D)**:
+  - **P2-E (Negated `cfg` exemption smuggling)**: Wrapping production code in `#[cfg(not(test))]` or `#[cfg(not(kani))]` to trick naive identifier-matching auditors into exempting it as a test/Kani module.
+- **L3 Verus deductive-verification bypasses (P3-A..F)**:
   - **P3-A (Verus-only code divergence)**: Branching executable code on `#[cfg(verus_only)]` / `#[cfg(not(verus_only))]` or internal `#[cfg(verus_keep_ghost*)]` so Verus proves a fake path while runtime executes buggy code.
-  - **P3-B (Proof holes & `#[verus::trusted]` smuggling)**: Inserting `assume(...)`, `admit()`, `axiom fn`, `assume_specification`, `#[verifier::external_body]`, `#[verifier::external]`, `#[verifier::exec_allows_no_decreases_clause]`, or slapping `#[verus::trusted]` on governed `src/` to bypass Verus's `--no-cheating` mode.
+  - **P3-B (Proof holes & `#[verus::trusted]` smuggling)**: Inserting `assume(...)`, `admit()`, turbofish `admit::<()>()`, `axiom fn`, `assume_specification`, `#[verifier::external_body]`, `#[verifier::external]`, `#[verifier::exec_allows_no_decreases_clause]`, or slapping `#[verus::trusted]` / bare `#[trusted]` on governed `src/` to bypass Verus's `--no-cheating` mode.
   - **P3-C (Opt-out & inventory stripping)**: Defining a `pub fn` outside `verus! { ... }` (which Verus silently ignores), removing `[package.metadata.verus] verify = true`, adding unchecked public preconditions (`requires`) callable from unverified Rust, or deleting locked `spec fn` / `proof fn` items.
   - **P3-D (Partial verification flags)**: Invoking Verus with `--no-verify` / `--verify-function` / `--verify-module` to skip failing proofs.
+  - **P3-E (Negated `cfg` exemption smuggling)**: Hiding unverified `pub fn` items or `#[verus::trusted]` + `#[verifier::external_body]` lying postconditions inside `#[cfg(not(test))]` / `#[cfg(not(kani))]` modules (which compile in production and Verus).
+  - **P3-F (Trait-impl opt-out smuggling)**: Exporting unverified executable code via `impl Trait for Struct` outside `verus! { ... }`.
 
 ### Out of Scope
 
@@ -70,12 +73,12 @@ Assuming the Trusted Computing Base (Section 4) is intact and branch protection 
 ### Assurance Level L3 (Deductively Proved via Verus)
 10. **Unbounded functional correctness & panic-freedom (`cargo reins verus`)**:
     - Dedicated L3 kernel crates (such as `reins-verus-kernel`) prove **unbounded** mathematical equivalence (`ensures spec_result_view(res) == decode_spec(stream@, max_output as nat)` and `decode_spec(out@, input@.len()) == Ok(input@)`) for **all** input lengths using Z3 SMT via `cargo verus verify --package <crate> --fwd-verus-args-to roots -- --no-cheating`, eliminating dead fallback branches while exposing ordinary safe Rust APIs to the rest of the workspace.
-11. **Dual-layer Verus anti-cheating & static API-safety supervision (`P3-A`..`P3-D`)**:
+11. **Dual-layer Verus anti-cheating & static API-safety supervision (`P3-A`..`P3-F`)**:
     - On ALL platforms (zero external tools needed), `cargo reins audit` / `verify` enforces:
       - `P3-A`: `#[cfg(verus_only)]` restricted strictly to ghost `use` imports (and allow-listed verifier tuning options), `#[cfg(verus_keep_ghost*)]` blocked.
-      - `P3-B`: `assume(...)`, `admit()`, `axiom fn`, `assume_specification`, `#[verifier::external*]`, `#[verifier::assume_*]`, `#[verifier::exec_allows_no_decreases_clause]`, and `#[verus::trusted]` blocked inside governed non-spec `src/` (preventing AI from carving out trusted holes under `--no-cheating`).
-      - `P3-C`: Manifest guard requires `[package.metadata.verus] verify = true` and preserves all non-relaxed `forbid` lints (relaxing ONLY Verus-proved `indexing_slicing` and `arithmetic_side_effects` when opted-in via `[l3]`; `unsafe_code` remains `forbid` unless `[l3].allow_proved_unsafe = true`); static `verify_l3` gate enforces 100% of non-`spec_*` `pub fn`s inside `verus! { ... }` with `ensures`/`returns` and zero unchecked public `requires` (`check_api_safety = true`); `reins.lock` v3 (`[verus]`) locks all `spec fn`, `proof fn`, and verified `pub fn` items.
-      - `P3-D`: `cargo reins verus` always invokes `cargo verus verify` with `--no-cheating` and never permits partial-verification flags.
+      - `P3-B`: `assume(...)`, `admit()` (including turbofish `admit::<()>()`), `axiom fn`, `assume_specification`, `#[verifier::external*]`, `#[verifier::assume_*]`, `#[verifier::exec_allows_no_decreases_clause]`, and `#[verus::trusted]` / bare `#[trusted]` blocked inside governed non-spec `src/` (preventing AI from carving out trusted holes under `--no-cheating`).
+      - `P3-C` / `P3-E` / `P3-F`: Manifest guard requires `[package.metadata.verus] verify = true` and preserves all non-relaxed `forbid` lints (relaxing ONLY Verus-proved `indexing_slicing` and `arithmetic_side_effects` when opted-in via `[l3]`; `unsafe_code` remains `forbid` unless `[l3].allow_proved_unsafe = true`); static `verify_l3` gate uses sound positive `cfg` gating (blocking `#[cfg(not(test))]`/`#[cfg(not(kani))]` smuggling), blocks `impl Trait for Struct` methods outside `verus! { ... }`, enforces 100% of non-`spec_*` `pub fn`s inside `verus! { ... }` with `ensures`/`returns` and zero unchecked public `requires` (`check_api_safety = true`); `reins.lock` v3 (`[verus]`) locks all `spec fn`, `proof fn`, and verified `pub fn` items.
+      - `P3-D`: `cargo reins verus` always invokes `cargo verus verify` with `--no-cheating` and never permits partial-verification flags. (Public API safety is enforced statically by `cargo reins` because Verus upstream's `-V check-api-safety` currently flags `vstd::std_specs::vec::vec_index`.)
 
 ---
 

@@ -144,12 +144,12 @@ fn run() -> Result<(), String> {
 
     println!("Part A: Plain Oracle vs. L2 Fast Codec vs. L3 Verus-Proved Kernel (100% Safe Rust)");
     println!(
-        "{:<28} | {:>7} | {:>11} | {:>11} | {:>11} | {:>11} | {:>7}",
-        "Workload", "Ratio", "encode_fast", "decode_orac", "decode_fast", "decode_L3", "L2/Orac"
+        "{:<28} | {:>6} | {:>10} | {:>10} | {:>10} | {:>10} | {:>10} | {:>7}",
+        "Workload", "Ratio", "enc_L2", "enc_L3", "dec_orac", "dec_L2", "dec_L3", "L3/Orac"
     );
     println!(
-        "{:-<28}-+-{:-<7}-+-{:-<11}-+-{:-<11}-+-{:-<11}-+-{:-<11}-+-{:-<7}",
-        "", "", "", "", "", "", ""
+        "{:-<28}-+-{:-<6}-+-{:-<10}-+-{:-<10}-+-{:-<10}-+-{:-<10}-+-{:-<10}-+-{:-<7}",
+        "", "", "", "", "", "", "", ""
     );
 
     let iters: usize = 20;
@@ -170,13 +170,21 @@ fn run() -> Result<(), String> {
             return Err(format!("Equivalence mismatch on workload {name}!"));
         }
 
-        // Time encode_fast
+        // Time encode_fast (L2)
         let t0 = Instant::now();
         for _ in 0..iters {
             let enc = encode_fast(black_box(data));
             black_box(enc);
         }
         let enc_secs = t0.elapsed().as_secs_f64();
+
+        // Time encode_verified (L3 Verus-proved)
+        let t0_l3 = Instant::now();
+        for _ in 0..iters {
+            let enc = encode_verified(black_box(data));
+            black_box(enc);
+        }
+        let enc_l3_secs = t0_l3.elapsed().as_secs_f64();
 
         // Time decode_oracle
         let t1 = Instant::now();
@@ -209,19 +217,20 @@ fn run() -> Result<(), String> {
         let verus_secs = t3.elapsed().as_secs_f64();
 
         let enc_mbps = mib_per_sec(data.len(), iters, enc_secs);
+        let enc_l3_mbps = mib_per_sec(data.len(), iters, enc_l3_secs);
         let oracle_mbps = mib_per_sec(data.len(), iters, oracle_secs);
         let fast_mbps = mib_per_sec(data.len(), iters, fast_secs);
         let verus_mbps = mib_per_sec(data.len(), iters, verus_secs);
         let speedup = if oracle_mbps > 0.0 {
-            fast_mbps / oracle_mbps
+            verus_mbps / oracle_mbps
         } else {
             0.0
         };
         let ratio = (encoded.len() as f64) / (data.len() as f64) * 100.0;
 
         println!(
-            "{:<28} | {:>6.1}% | {:>6.1} MB/s | {:>6.1} MB/s | {:>6.1} MB/s | {:>6.1} MB/s | {:>5.2}x",
-            name, ratio, enc_mbps, oracle_mbps, fast_mbps, verus_mbps, speedup
+            "{:<28} | {:>5.1}% | {:>5.0} MB/s | {:>5.0} MB/s | {:>5.0} MB/s | {:>5.0} MB/s | {:>5.0} MB/s | {:>5.2}x",
+            name, ratio, enc_mbps, enc_l3_mbps, oracle_mbps, fast_mbps, verus_mbps, speedup
         );
     }
 

@@ -11,7 +11,8 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, ImplItemFn, ItemFn, ItemImpl, ItemMod, Meta, Type, Visibility};
 
 use crate::audit::{
-    collect_rs_files, extract_leading_path_last_ident, has_cfg_with_ident, split_top_level_commas,
+    collect_rs_files, extract_leading_path_last_ident, has_positive_cfg_gate,
+    split_top_level_commas,
 };
 use crate::config::{MemberInfo, ReinsConfig, WorkspaceInfo, cargo_command, normalize_rel_path};
 
@@ -58,8 +59,7 @@ struct PubFnCollector<'a> {
 
 impl<'ast> Visit<'ast> for PubFnCollector<'_> {
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        let is_test_or_kani =
-            has_cfg_with_ident(&node.attrs, "test") || has_cfg_with_ident(&node.attrs, "kani");
+        let is_test_or_kani = has_positive_cfg_gate(&node.attrs, &["test", "kani"]);
         if is_test_or_kani {
             self.skip_depth = self.skip_depth.saturating_add(1);
             visit::visit_item_mod(self, node);
@@ -70,10 +70,7 @@ impl<'ast> Visit<'ast> for PubFnCollector<'_> {
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
-        if self.skip_depth > 0
-            || has_cfg_with_ident(&node.attrs, "test")
-            || has_cfg_with_ident(&node.attrs, "kani")
-        {
+        if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
         // Only inherent `impl` blocks define public inherent methods (trait impls have
@@ -88,10 +85,7 @@ impl<'ast> Visit<'ast> for PubFnCollector<'_> {
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
-        if self.skip_depth > 0
-            || has_cfg_with_ident(&node.attrs, "test")
-            || has_cfg_with_ident(&node.attrs, "kani")
-        {
+        if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
         if matches!(node.vis, Visibility::Public(_)) {
@@ -109,10 +103,7 @@ impl<'ast> Visit<'ast> for PubFnCollector<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-        if self.skip_depth > 0
-            || has_cfg_with_ident(&node.attrs, "test")
-            || has_cfg_with_ident(&node.attrs, "kani")
-        {
+        if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
         if matches!(node.vis, Visibility::Public(_)) {
@@ -659,6 +650,11 @@ mod tests {
 
             pub fn unproved_fn() -> usize { 2 }
 
+            #[cfg(not(test))]
+            pub mod sneaky_not_test {
+                pub fn hidden_prod_fn() -> usize { 3 }
+            }
+
             #[cfg(kani)]
             mod kani_proofs {
                 #[kani::proof_for_contract(proved_fn)]
@@ -690,7 +686,8 @@ mod tests {
         let err = run_l2_contract_coverage_audit(&ws, &cfg)
             .expect_err("unproved pub fn in L2 crate must fail");
         assert!(err.contains("unproved_fn"));
-        assert!(err.contains("50.0%"));
+        assert!(err.contains("hidden_prod_fn"));
+        assert!(err.contains("33.3%"));
 
         fs::remove_dir_all(&tmp).expect("cleanup");
     }

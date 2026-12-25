@@ -5,20 +5,20 @@ version = 3
 [files]
 ".cargo/config.toml" = "sha256:a3ab6293ddd0d7cc8edcc5004bf2727cfd00fc7eca51ae82d603a6ca8df7ed97"
 ".github/CODEOWNERS" = "sha256:547ecd6f5d4ed7e1f3d6dd18a28cddf767a5df80e88074ebfdf24a0559c09fed"
-".github/workflows/ci.yml" = "sha256:0d36ab39cf146676112de87bc76b6583b435a5800ce64ccd6f9f41bdcf87fb5a"
-".reins.toml" = "sha256:4e67bb54adb154dbb90e0e3d32e3c6bbcf81acb9c77abb6793646e81df302a8d"
+".github/workflows/ci.yml" = "sha256:8ed36fd75d30cad995451abba17c54571b9de287b5b5a016a82acd7e38acaf5b"
+".reins.toml" = "sha256:61c376dff41d2d5160b2cdf12ac9583174d7fa05c5faccc754c8d5eb39c0d247"
 "Cargo.toml" = "sha256:9a175cf4b27bc0dacb7196c16b06c7a135e59b8afa8829381f8e5427beac388b"
 "clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
 "crates/cargo-reins/Cargo.toml" = "sha256:c5ce215fd7f0cc10bff2adf05f675cae20b2440e6cfa6b1ccb3d936ed2ca4f98"
 "crates/cargo-reins/README.md" = "sha256:d7d9dad773246bbacf8550a617642630fdefe63eca3f5f09e61d8ccfe5b00bff"
-"crates/cargo-reins/src/audit.rs" = "sha256:924452dbe2e0159667693a0a2aef7b0018aa06a2f25e186d5a00a8092b1a077d"
-"crates/cargo-reins/src/config.rs" = "sha256:17a56debff1808735ee505f49395b5e67d215670cec67802a6c6ca3395765e27"
+"crates/cargo-reins/src/audit.rs" = "sha256:729aee337f2471c7c1d02023e5aec363e704e5765300b155299b47095f9b360a"
+"crates/cargo-reins/src/config.rs" = "sha256:8fbd44103cf0414b80ff42fbbe7f216769de44d6fd3cfcb0b3c2681939e831ce"
 "crates/cargo-reins/src/lock.rs" = "sha256:7a52c76e7ef92613083f29fb25ec4c7832954c78334af95c1ede21be0759130e"
-"crates/cargo-reins/src/main.rs" = "sha256:a9360b480b857196f3c3f755cf3b5500ab79d20a17e922d9988841fb438f775f"
+"crates/cargo-reins/src/main.rs" = "sha256:03c0d716400bdf2295d9d358940f95d817e6a1e3e88537ec780b2e717ddcaae1"
 "crates/cargo-reins/src/manifest.rs" = "sha256:c44a2da27f981b78cd1ca3db855f710a001b1b3cb62b8e8d6114d0c692a4b771"
-"crates/cargo-reins/src/metrics_l1.rs" = "sha256:ea09399ce881793c2521c9b3ad056670d5e7ce842dd19b0a541f9959e370b39c"
-"crates/cargo-reins/src/verify_l2.rs" = "sha256:abc86e59e30b66384fbaaf06f876d33f248b04a7f49b84a9c9b9d74995f51de0"
-"crates/cargo-reins/src/verify_l3.rs" = "sha256:2ecb43c564e88be9658b4ab259c5c3bbc43fe685ae932ac3c125ea8ba1d965a1"
+"crates/cargo-reins/src/metrics_l1.rs" = "sha256:8caac12cab015b2a3e89d0bf5fbdc067a2db243ca0a4588c3815a7ada6141a81"
+"crates/cargo-reins/src/verify_l2.rs" = "sha256:114a87789db08a8bcda3f3d50d48092af38d737840a1447d96bb8d1777d4910b"
+"crates/cargo-reins/src/verify_l3.rs" = "sha256:3236da6f1499ddeef3a0144e5f120a810b0735e68709e29a589ca550804abfdf"
 "crates/cargo-reins/templates/AGENTS.md" = "sha256:56d9f7619c86707929159648dae2657ea56a4323bbd65b67a3bde1c4cf83d45f"
 "crates/cargo-reins/templates/CLAUDE.md" = "sha256:336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"
 "crates/cargo-reins/templates/SKILL.md" = "sha256:d2f99d2d1d3e2854797670827d641cb11ceda466674b09f17f3fddedb27f2611"
@@ -44,12 +44,14 @@ version = 3
 "tests/regression/tests/release_regression.rs" = "sha256:4b58d6393d70d4fcbc700c28a0385b428c78f960a8bb40dd1c3fe2eddc53ff6d"
 
 [tests]
-count = 38
+count = 40
 names = [
     "cargo-reins::audit::tests::allows_clean_verus_only_ghost_use_imports",
     "cargo-reins::audit::tests::catches_e2_cfg_attr_ignore_and_dead_cfg_and_expect",
+    "cargo-reins::audit::tests::catches_negated_cfg_not_test_and_not_kani_exemption_bypasses",
     "cargo-reins::audit::tests::catches_phase2_kani_divergence_vacuous_assume_and_path_escape",
     "cargo-reins::audit::tests::catches_phase3_verus_divergence_proof_holes_and_trusted_smuggling",
+    "cargo-reins::audit::tests::catches_unpaired_and_off_matrix_platform_cfgs_in_tests_while_allowing_paired",
     "cargo-reins::audit::tests::ignores_block_comments_raw_strings_and_valid_cfgs",
     "cargo-reins::config::tests::fail_closed_on_malformed_or_unknown_reins_toml",
     "cargo-reins::lock::tests::loads_both_v1_and_v2_lockfiles",
@@ -113,7 +115,7 @@ harnesses = [
 ]
 
 [verus]
-count = 20
+count = 23
 items = [
     "reins-verus-kernel::exec::decode_verified",
     "reins-verus-kernel::exec::encode_verified",
@@ -124,12 +126,15 @@ items = [
     "reins-verus-kernel::proof::lemma_copy_back_periodic",
     "reins-verus-kernel::proof::lemma_copy_back_prefix",
     "reins-verus-kernel::proof::lemma_copy_back_rle",
+    "reins-verus-kernel::proof::lemma_copy_within_extends_prefix",
     "reins-verus-kernel::proof::lemma_decode_from_concat",
     "reins-verus-kernel::proof::lemma_decode_from_shift",
     "reins-verus-kernel::proof::lemma_decode_spec_append_literal",
     "reins-verus-kernel::proof::lemma_decode_spec_append_match",
     "reins-verus-kernel::proof::lemma_match_equals_copy_back",
     "reins-verus-kernel::proof::lemma_periodic_shift",
+    "reins-verus-kernel::proof::lemma_u64_le_eq_bytes",
+    "reins-verus-kernel::proof::lemma_u64_le_xor_prefix_eq",
     "reins-verus-kernel::spec::ValidatedEmitter::inv",
     "reins-verus-kernel::spec::decode_from",
     "reins-verus-kernel::spec::decode_spec",

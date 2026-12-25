@@ -295,7 +295,7 @@ protected_file_prefix = \"spec_\"
 # - \"L2\": L1 + Kani function contracts (`#[reins::requires]`/`#[reins::ensures]`)
 #         with `#[kani::proof_for_contract]` coverage enforcement
 # - \"L3\": L1 + Verus unbounded deductive proofs (`verus!`, `--no-cheating`,
-#         `-V check-api-safety`) for small critical kernels
+#         static `check_api_safety` guard) for small critical kernels
 # [levels]
 # my-core-crate = \"L2\"
 # my-verus-kernel = \"L3\"

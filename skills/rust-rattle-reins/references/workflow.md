@@ -27,15 +27,16 @@ Work in this order. Rewriting complex optimizations after changing the specifica
    Forbidding `slice[i]` removes indexing panics, but replacing it with `let Some(x) = slice.get(i) else { return; }` or `saturating_add` can turn broken invariants into silent output corruption, and stdlib calls like `Vec::with_capacity(usize::MAX)` can still panic.
    - **L1**: Run `cargo reins coverage` (`cargo-llvm-cov`) to expose uncovered region/fallback branches and refactor them away.
    - **L2**: Annotate every `pub fn` in L2 crates with `#[reins::requires]` / `#[reins::ensures]` / `#[reins::modifies]` and write `#[kani::proof_for_contract(...)]` harnesses (`cargo reins kani`) to prove bounded panic-freedom and contract compliance.
-   - **L3**: For small critical kernels (parsers, codecs, financial/protocol state machines), isolate them into an L3 Verus crate (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in `spec_*.rs`, and prove unbounded functional equivalence with `verus!` + `cargo reins verus` (`--no-cheating`)—eliminating dead fallback branches completely.
+   - **L3**: For small critical kernels (parsers, codecs, indirect gather, sparse matrix/graph, binary search, financial/protocol state machines), isolate them into an L3 Verus crate (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in `spec_*.rs`, and prove unbounded functional equivalence with `verus!` + `cargo reins verus` (`--no-cheating`)—eliminating dead fallback branches completely.
+   - **L3+ (Proved Zero-Check Execution)**: Once L3 unbounded proofs pass, if Release assembly (`cargo rustc --release -- --emit=asm`) still contains unhoistable `panic_bounds_check` calls (data-dependent indirect indices, binary-search probes) or `Vec::resize(0)` double-writes, **keep `unsafe_code = "forbid"` in the kernel** and lower Z3-proved invariants through `reins-proved-ops` (`slice_get_unchecked`, `slice_read_u32/u64_le_unchecked`, `proved_assume`, `proved_select_unpredictable`, `ProvedBuf<T>`) inside `verus! { ... }`. See [l0-l3-setup-and-zero-check.md](l0-l3-setup-and-zero-check.md).
 
-7. **Optimize in Strict Priority Order (Measure Every Step).**
-   1. Algorithm & data layout (AoS -> SoA, cache locality, compact structs)
-   2. Memory allocations (pre-size with bounded `Vec::with_capacity`, reuse buffers, avoid hot-path allocations)
-   3. Branches (move cold error paths out of hot loops, minimize data-dependent branching)
-   4. Portable chunked/SIMD operations (`as_chunks::<8>()` / `as_chunks::<16>()`)
-   5. Parallelism (disjoint slice splitting via `split_at_mut` or `rayon`)
-   6. Only as a last resort: isolate tiny `unsafe` kernels into a dedicated sub-crate verified with `cargo miri test` and `cargo kani`.
+7. **Optimize in Strict Priority Order (Measure Every Step With Multi-Round Medians).**
+   1. Algorithm & data layout (AoS -> SoA, cache locality, compact structs, `#[verifier::type_invariant]` boundary validation)
+   2. Memory allocations (pre-size with proved upper bounds in `ProvedBuf<T>` or bounded `Vec::with_capacity`, eliminate `resize(0)` zero-fills)
+   3. Branches (move cold error paths out of hot loops; replace unpredictable search branches with `proved_select_unpredictable` / `core::hint::select_unpredictable` hardware `cmov`)
+   4. Portable chunked/word/SIMD operations (`as_chunks::<8>()` / `slice_read_u64_le_unchecked` / inline short copies)
+   5. Zero-check lowering in L3 crates via `reins-proved-ops` (`slice_get_unchecked`, `proved_assume`, `ProvedBuf<T>`) — verify `0` `panic_bounds_check` in `--emit=asm` and verify dynamically with `cargo +nightly miri test`
+   6. Parallelism (disjoint slice splitting via `split_at_mut` or `rayon`)
 
 8. **Plant Bugs Automatically to Test Your Reins (`cargo reins mutants`).**
    Automate Rattle `large.md` Step 12 by running `cargo reins mutants` (`cargo-mutants`) on L1/L2 crates. Inspect every surviving mutant: either your tests/oracle missed an invariant, or the code contains an unnecessary fallback branch.

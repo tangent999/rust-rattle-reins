@@ -152,6 +152,10 @@ fn skills_and_templates_stay_in_sync() {
             "crates/cargo-reins/templates/SKILL.md",
         ),
         (
+            "skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md",
+            "crates/cargo-reins/templates/l0-l3-setup-and-zero-check.md",
+        ),
+        (
             "skills/rust-rattle-reins/references/lint-cheatsheet.md",
             "crates/cargo-reins/templates/lint-cheatsheet.md",
         ),

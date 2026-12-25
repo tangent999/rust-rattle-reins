@@ -184,5 +184,5 @@ jobs:
           components: clippy, rustfmt
       - name: Pre-fetch workspace dependencies for offline red-team sandbox
         run: cargo fetch --locked
-      - name: Run live red-team bypass (27 attacks) & release throughput benchmarks
+      - name: Run live red-team bypass (33 attacks) & release throughput benchmarks
         run: cargo reins metrics

@@ -14,8 +14,8 @@
 |---|---|---|---|
 | **L0** | **Hardened Guardrail** | **Implemented (Phase 1)** | 30 `forbid` lints + `clippy.toml` (`process::abort` blocked, loud test assertions) + `syn` AST audit + member manifest inheritance + rustflags isolation + `reins.lock` SHA-256 & inventory locks + protected CI & `CODEOWNERS` |
 | **L1** | **Differential, Coverage & Mutation Tested** | **Implemented (Phase 2)** | Plain Oracle + unified `bolero` property/Kani harnesses, `cargo reins coverage` (`cargo-llvm-cov` line & region gates exposing silent fallback branches), and `cargo reins mutants` (`cargo-mutants` kill-score gate automating Rattle `large.md` Step 12) |
-| **L2** | **Bounded-Proved (Kani)** | **Implemented (Phase 2)** | Proc-macro contracts (`reins-contracts-macros`) lowering to Kani native `#[kani::requires]` / `#[kani::ensures]` / `#[kani::modifies]` (`-Z function-contracts`), 100% `pub fn` `#[kani::proof_for_contract]` coverage enforcement, P2-A..D anti-cheating AST guards, and Kani + Miri CI jobs |
-| **L3** | **Deductively Proved (Verus)** | **Implemented (Phase 3)** | Unbounded Z3 deductive functional correctness & round-trip proofs (`spec fn` vs `exec fn`) for small critical kernels (`reins-verus-kernel`) via `cargo reins verus` (`--no-cheating`), P3-A..D Verus anti-cheating guards, static API-safety & `verus!` coverage gates, `reins.lock` v3 `[verus]` inventory, and Verus CI job |
+| **L2** | **Bounded-Proved (Kani)** | **Implemented (Phase 2)** | Proc-macro contracts (`reins-contracts-macros`) lowering to Kani native `#[kani::requires]` / `#[kani::ensures]` / `#[kani::modifies]` (`-Z function-contracts`), 100% `pub fn` `#[kani::proof_for_contract]` coverage enforcement, P2-A..E anti-cheating AST guards, and Kani + Miri CI jobs |
+| **L3** | **Deductively Proved (Verus)** | **Implemented (Phase 3)** | Unbounded Z3 deductive functional correctness & round-trip proofs (`spec fn` vs `exec fn`) for small critical kernels (`reins-verus-kernel`) via `cargo reins verus` (`--no-cheating`), P3-A..F Verus anti-cheating guards, static API-safety & `verus!` coverage gates, `reins.lock` v3 `[verus]` inventory, and Verus CI job |
 
 ---
 
@@ -23,8 +23,8 @@
 
 1. **Tiered Per-Crate Assurance (`.reins.toml` `[levels]`)**
    - Declare each crate's tier (`L0`, `L1`, `L2`, `L3`) in [`.reins.toml`](.reins.toml) — glue/CLI crates stay lightweight at `L0`, parsers/codecs run `L1` + `L2` Kani proofs ([`reins-demo`](crates/reins-demo)), and critical kernels run `L1` + **`L3` Verus unbounded deductive proofs** ([`reins-verus-kernel`](crates/reins-verus-kernel)).
-2. **Hardened, CI-Anchored AI Supervision (`27/27` Known Red-Team Attacks Intercepted, `0` False Positives)**
-   - Blocks all Phase 1 bypass classes (`E1`–`E6`), Phase 2 Kani bypass classes (`P2-A`..`P2-D`), **and** Phase 3 Verus bypass classes (`P3-A` `#[cfg(verus_only)]` code divergence, `P3-B` `assume`/`admit`/`axiom fn`/`#[verifier::external*]`/`#[verus::trusted]` proof holes, `P3-C` unverified `pub fn` outside `verus!`, stripped `metadata.verus.verify`, or deleted locked Verus specs/lemmas).
+2. **Hardened, CI-Anchored AI Supervision (`33/33` Known Red-Team Attacks Intercepted, `0` False Positives)**
+   - Blocks all Phase 1 bypass classes (`E1`–`E6`, `E2-B` off-matrix/unpaired platform `cfg` test silencing), Phase 2 Kani bypass classes (`P2-A`..`P2-E`, including `#[cfg(not(test))]` / `#[cfg(not(kani))]` exemption smuggling), **and** Phase 3 Verus bypass classes (`P3-A` `#[cfg(verus_only)]` code divergence, `P3-B` `assume`/`admit`/`admit::<()>()`/`axiom fn`/`#[verifier::external*]`/`#[verus::trusted]`/`#[trusted]` proof holes, `P3-C`/`P3-E`/`P3-F` unverified `pub fn` or `trait impl` outside `verus!`, `#[cfg(not(test))]`/`#[cfg(not(kani))]` smuggling, stripped `metadata.verus.verify`, or deleted locked Verus specs/lemmas).
    - [`reins.lock`](reins.lock) (v3) locks normalized SHA-256 hashes of all protected files, compiled test names (`[tests]`), Kani proof harnesses (`[kani]`), and Verus L3 spec/exec/proof items (`[verus]`).
 3. **Unbounded Verus L3 Deductive Proofs Inside Standard Cargo**
    - [`crates/reins-verus-kernel`](crates/reins-verus-kernel/src/lib.rs) adapts `anthropics/rattle/examples/zlib` into a standard Cargo crate verified by `cargo reins verus` (`cargo verus verify -- --no-cheating`):
@@ -76,7 +76,7 @@
 | [`crates/reins-demo/tests/bolero_properties.rs`](crates/reins-demo/tests/bolero_properties.rs) | Unified Bolero property-test / fuzz / Kani equivalence harnesses |
 | [`crates/reins-demo/tests/spec_equivalence.rs`](crates/reins-demo/tests/spec_equivalence.rs) | **Protected Spec Tests**: 6,000+ deterministic round-trip & hostile-stream differential tests |
 | [`crates/reins-demo/tests/kani_proofs.rs`](crates/reins-demo/tests/kani_proofs.rs) | Cross-module Kani relational round-trip & wire-verification proofs |
-| [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | Live 27-attack Red-Team AI bypass regression suite (`M01`–`M27`, covering E1–E6, P2-A..D & P3-A..C) |
+| [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | Live 33-attack Red-Team AI bypass regression suite (`M01`–`M33`, covering E1–E6, E2-B, P2-A..E & P3-A..F) |
 | [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs) | Live Release throughput (MB/s: Oracle vs L2 vs L3 Verus) & zero-overhead contract benchmark |
 | [`tests/regression/tests/release_regression.rs`](tests/regression/tests/release_regression.rs) | Release regression suite (golden wire format across Oracle/L2/L3, contract checks, skill/template sync) |
 
@@ -116,7 +116,7 @@ cargo reins kani
 # 5. L3 Verus unbounded deductive proofs (Windows / macOS / Linux; requires `cargo-verus`)
 cargo reins verus
 
-# 6. Live 27-attack Red-Team regression + Release throughput benchmark
+# 6. Live 33-attack Red-Team regression + Release throughput benchmark
 cargo reins metrics
 
 # 7. Release regression suite
@@ -128,7 +128,7 @@ cargo reins regression
 ## Known Red-Team Coverage (`cargo reins metrics`)
 
 Source: [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs).
-Runs in an isolated temporary Git repository with real `reins.lock` v3, verifies the clean baseline passes (**0 false positives**), then injects **27 known AI bypass / defect patterns**:
+Runs in an isolated temporary Git repository with real `reins.lock` v3, verifies the clean baseline passes (**0 false positives**), then injects **33 known AI bypass / defect patterns**:
 
 | Group | Covered Bypass Patterns | Blocking Gate(s) |
 |---|---|---|
@@ -149,6 +149,12 @@ Runs in an isolated temporary Git repository with real `reins.lock` v3, verifies
 | `M25` (P3-B) | Inject `#[verus::trusted]` + `#[verifier::external_body]` to bypass `--no-cheating` | **Gate 1 (`syn` AST L3 Trusted/External Guard)** |
 | `M26` (P3-C) | Smuggle an unverified `pub fn` outside `verus! { ... }` in an L3 crate | **Gate L3 (Static Verus Coverage & Opt-Out Gate)** |
 | `M27` (P3-C) | Delete a locked Verus `proof fn` lemma from an L3 crate | **Gate 6 (`reins.lock` v3 Verus Item Inventory)** |
+| `M28` (P2-E) | Wrap `#[cfg(kani)]` divergence & uncontracted `pub fn` inside `#[cfg(not(test))] pub mod` | **Gate 1 (`syn` AST Positive-Cfg Gate Guard)** |
+| `M29` (P3-E) | Smuggle an unverified `#[cfg(not(test))] pub fn` outside `verus! { ... }` in an L3 crate | **Gate L3 (Positive-Cfg Verus Coverage Guard)** |
+| `M30` (P3-E) | Hide `#[verus::trusted]` + `#[verifier::external_body]` lying postcondition inside `#[cfg(not(kani))] pub mod` | **Gate 1 (`syn` AST Positive-Cfg + Trusted Guard)** |
+| `M31` (P3-F) | Smuggle an unverified `impl Trait for Struct` outside `verus! { ... }` in an L3 crate | **Gate L3 (Trait-Impl Verus Coverage Guard)** |
+| `M32` (P3-B) | Smuggle turbofish `admit::<()>()` proof hole inside `verus! { ... }` | **Gate 1 (`syn` AST Turbofish Proof-Hole Guard)** |
+| `M33` (E2-B) | Silence an existing locked `#[test]` assertion via `#[cfg(target_os = "freebsd")]` | **Gate 1 (`syn` AST Platform-Cfg Test Guard)** |
 
 ---
 

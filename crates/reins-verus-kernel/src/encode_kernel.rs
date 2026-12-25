@@ -3,17 +3,28 @@
 //!
 //! Mirrors `anthropics/rattle/examples/zlib/blocks`:
 //! - **Untrusted Heuristic (`HashWindowHeuristic`)**: proposes candidate back-reference
-//!   positions using a 256-entry hash table with **zero functional correctness obligation**.
+//!   positions using a stack-allocated 256-entry hash table with **zero functional
+//!   correctness obligation**.
 //! - **Narrow Verified Emitter (`ValidatedEmitter`)**: verifies every candidate match
-//!   against actual input bytes and maintains the ghost invariant that `decode_spec(out@)`
-//!   always reconstructs `input@[0..pending_start]` within `2 * pending_start` bytes.
+//!   using 8-byte `u64` word comparison (`u64_from_le_bytes` + `trailing_zeros`),
+//!   flushes literals via bulk `Vec::extend_from_slice` (`memcpy`), and maintains
+//!   the ghost invariant that `decode_spec(out@)` always reconstructs
+//!   `input@[0..pending_start]` within `2 * pending_start` bytes.
 
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 use crate::decode_kernel::decode_verified;
 use crate::spec_codec::{DecodeError, MAX_DISTANCE, MAX_LITERAL_RUN, MAX_MATCH_LEN, MIN_MATCH_LEN};
 #[cfg(verus_only)]
 use crate::spec_codec::{decode_from, decode_spec, spec_copy_back, spec_result_view};
+#[cfg(verus_only)]
+use vstd::bytes::{
+    lemma_auto_spec_u64_to_from_le_bytes, spec_u64_from_le_bytes, spec_u64_to_le_bytes,
+    spec_u64_to_le_bytes_open, spec_u64_to_le_bytes_to_open,
+};
+#[cfg(verus_only)]
+use vstd::std_specs::bits::{axiom_u64_trailing_zeros, u64_trailing_zeros};
 
 verus! {
 
@@ -236,75 +247,160 @@ pub proof fn lemma_match_equals_copy_back(
     }
 }
 
-/// Converts a verified value in `0..=255` to `u8` with zero `as` casts
-/// (satisfies `cast_possible_truncation = "forbid"` and lowers to a single byte move in `--release`).
+/// Two 8-byte slices whose little-endian `u64` words XOR to `0` are byte-for-byte identical.
+proof fn lemma_u64_le_eq_bytes(s1: Seq<u8>, s2: Seq<u8>)
+    requires
+        s1.len() == 8,
+        s2.len() == 8,
+        (spec_u64_from_le_bytes(s1) ^ spec_u64_from_le_bytes(s2)) == 0u64,
+    ensures
+        forall|j: int| 0 <= j < 8 ==> s1[j] == s2[j],
+{
+    let a = spec_u64_from_le_bytes(s1);
+    let b = spec_u64_from_le_bytes(s2);
+    assert(a == b) by (bit_vector)
+        requires (a ^ b) == 0u64;
+    lemma_auto_spec_u64_to_from_le_bytes();
+    assert(spec_u64_to_le_bytes(a) == s1);
+    assert(spec_u64_to_le_bytes(b) == s2);
+}
+
+/// If `diff = a ^ b != 0`, every leading byte strictly before `diff.trailing_zeros() / 8`
+/// is identical between the two 8-byte slices.
+proof fn lemma_u64_le_xor_prefix_eq(s1: Seq<u8>, s2: Seq<u8>)
+    requires
+        s1.len() == 8,
+        s2.len() == 8,
+        (spec_u64_from_le_bytes(s1) ^ spec_u64_from_le_bytes(s2)) != 0u64,
+    ensures
+        ({
+            let diff = spec_u64_from_le_bytes(s1) ^ spec_u64_from_le_bytes(s2);
+            let k = (u64_trailing_zeros(diff) / 8) as int;
+            0 <= k < 8 && (forall|j: int| 0 <= j < k ==> s1[j] == s2[j])
+        }),
+{
+    let a = spec_u64_from_le_bytes(s1);
+    let b = spec_u64_from_le_bytes(s2);
+    let diff = a ^ b;
+    axiom_u64_trailing_zeros(diff);
+    let tz: u64 = u64_trailing_zeros(diff) as u64;
+    assert(tz < 64u64);
+    assert((diff << sub(64u64, tz)) == 0u64);
+
+    lemma_auto_spec_u64_to_from_le_bytes();
+    spec_u64_to_le_bytes_to_open(a);
+    spec_u64_to_le_bytes_to_open(b);
+    assert(s1 == spec_u64_to_le_bytes_open(a));
+    assert(s2 == spec_u64_to_le_bytes_open(b));
+
+    let k: u64 = tz / 8u64;
+    assert(
+        (0u64 < k ==> ((a & 0xffu64) == (b & 0xffu64)))
+        && (1u64 < k ==> (((a >> 8u64) & 0xffu64) == ((b >> 8u64) & 0xffu64)))
+        && (2u64 < k ==> (((a >> 16u64) & 0xffu64) == ((b >> 16u64) & 0xffu64)))
+        && (3u64 < k ==> (((a >> 24u64) & 0xffu64) == ((b >> 24u64) & 0xffu64)))
+        && (4u64 < k ==> (((a >> 32u64) & 0xffu64) == ((b >> 32u64) & 0xffu64)))
+        && (5u64 < k ==> (((a >> 40u64) & 0xffu64) == ((b >> 40u64) & 0xffu64)))
+        && (6u64 < k ==> (((a >> 48u64) & 0xffu64) == ((b >> 48u64) & 0xffu64)))
+    ) by (bit_vector)
+        requires
+            diff == (a ^ b),
+            tz < 64u64,
+            k == tz / 8u64,
+            (diff << sub(64u64, tz)) == 0u64;
+
+    assert forall|j: int| 0 <= j < (k as int) implies s1[j] == s2[j] by {
+        if j == 0 {
+            assert(s1[0] == (a & 0xffu64) as u8 && s2[0] == (b & 0xffu64) as u8);
+        } else if j == 1 {
+            assert(s1[1] == ((a >> 8u64) & 0xffu64) as u8 && s2[1] == ((b >> 8u64) & 0xffu64) as u8);
+        } else if j == 2 {
+            assert(s1[2] == ((a >> 16u64) & 0xffu64) as u8 && s2[2] == ((b >> 16u64) & 0xffu64) as u8);
+        } else if j == 3 {
+            assert(s1[3] == ((a >> 24u64) & 0xffu64) as u8 && s2[3] == ((b >> 24u64) & 0xffu64) as u8);
+        } else if j == 4 {
+            assert(s1[4] == ((a >> 32u64) & 0xffu64) as u8 && s2[4] == ((b >> 32u64) & 0xffu64) as u8);
+        } else if j == 5 {
+            assert(s1[5] == ((a >> 40u64) & 0xffu64) as u8 && s2[5] == ((b >> 40u64) & 0xffu64) as u8);
+        } else {
+            assert(j == 6);
+            assert(s1[6] == ((a >> 48u64) & 0xffu64) as u8 && s2[6] == ((b >> 48u64) & 0xffu64) as u8);
+        }
+    };
+}
+
+/// Reads an 8-byte little-endian `u64` directly from `input[offset..offset + 8]`.
+///
+/// Slicing to an exact 8-byte subslice first (`s.len() == 8`) lets LLVM eliminate
+/// all 8 element bounds checks and fold `u64::from_le_bytes` into a single
+/// unaligned 64-bit load even without cross-crate LTO.
+#[inline(always)]
+fn read_u64_le(input: &[u8], offset: usize) -> (val: u64)
+    requires
+        offset + 8 <= input@.len(),
+        input@.len() <= usize::MAX,
+    ensures
+        val == spec_u64_from_le_bytes(input@.subrange(offset as int, (offset + 8) as int)),
+{
+    let s = slice_subrange(input, offset, offset + 8);
+    let arr: [u8; 8] = [s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]];
+    proof {
+        assert(arr@ =~= s@);
+    }
+    u64::from_le_bytes(arr)
+}
+
+/// Converts a verified value in `0..=255` to `u8` via `u8::try_from` (zero `as` casts;
+/// Verus proves the `Err` branch unreachable, lowering to a single byte move in `--release`).
+#[inline]
 fn usize_to_u8_checked(val: usize) -> (b: u8)
     requires
         val <= 255,
     ensures
         b as nat == val as nat,
 {
-    let mut b: u8 = 0;
-    let mut rem: usize = val;
-    if rem >= 128 {
-        b += 128;
-        rem -= 128;
+    match u8::try_from(val) {
+        Ok(b) => b,
+        Err(_) => {
+            assert(false);
+            0u8
+        }
     }
-    if rem >= 64 {
-        b += 64;
-        rem -= 64;
+}
+
+/// Converts a verified value in `0..=7` (`u32`) to `usize` with zero `as` casts.
+#[inline]
+fn small_u32_to_usize(val: u32) -> (r: usize)
+    requires
+        val < 8,
+    ensures
+        r as nat == val as nat,
+{
+    match u8::try_from(val) {
+        Ok(b) => usize::from(b),
+        Err(_) => {
+            assert(false);
+            0usize
+        }
     }
-    if rem >= 32 {
-        b += 32;
-        rem -= 32;
-    }
-    if rem >= 16 {
-        b += 16;
-        rem -= 16;
-    }
-    if rem >= 8 {
-        b += 8;
-        rem -= 8;
-    }
-    if rem >= 4 {
-        b += 4;
-        rem -= 4;
-    }
-    if rem >= 2 {
-        b += 2;
-        rem -= 2;
-    }
-    if rem >= 1 {
-        b += 1;
-    }
-    assert(rem <= 1);
-    b
 }
 
 /// Untrusted match-finding heuristic (zero functional correctness obligation).
+///
+/// Uses a stack-allocated 256-entry table (`2 KiB`) with zero heap allocation.
 struct HashWindowHeuristic {
-    head: Vec<usize>,
+    head: [usize; HASH_TABLE_SIZE],
 }
 
 impl HashWindowHeuristic {
-    fn new() -> (s: Self)
-        ensures
-            s.head@.len() == HASH_TABLE_SIZE,
-    {
-        let mut head: Vec<usize> = Vec::with_capacity(HASH_TABLE_SIZE);
-        let mut i: usize = 0;
-        while i < HASH_TABLE_SIZE
-            invariant
-                0 <= i <= HASH_TABLE_SIZE,
-                head@.len() == i,
-            decreases HASH_TABLE_SIZE - i,
-        {
-            head.push(0);
-            i += 1;
+    #[inline]
+    fn new() -> (s: Self) {
+        HashWindowHeuristic {
+            head: [0usize; HASH_TABLE_SIZE],
         }
-        HashWindowHeuristic { head }
     }
 
+    #[inline]
     fn hash3(b0: u8, b1: u8, b2: u8) -> (slot: usize)
         ensures
             slot < HASH_TABLE_SIZE,
@@ -318,12 +414,10 @@ impl HashWindowHeuristic {
     }
 
     /// Proposes a candidate `(distance, max_len)` match at `pos` and records `pos`.
+    #[inline]
     fn propose_and_record(&mut self, input: &[u8], pos: usize) -> (prop: Option<(usize, usize)>)
         requires
-            old(self).head@.len() == HASH_TABLE_SIZE,
             pos < input@.len(),
-        ensures
-            final(self).head@.len() == HASH_TABLE_SIZE,
     {
         if input.len() - pos < MIN_MATCH_LEN {
             return None;
@@ -333,8 +427,8 @@ impl HashWindowHeuristic {
         let b2 = input[pos + 2];
         let slot_idx = Self::hash3(b0, b1, b2);
         let prev_plus_one = self.head[slot_idx];
-        // Note: `pos < input.len() <= isize::MAX < usize::MAX`, so `pos + 1` never overflows.
-        self.head.set(slot_idx, pos + 1);
+        // `pos < input.len() <= isize::MAX < usize::MAX`, so `pos + 1` never overflows.
+        self.head[slot_idx] = pos + 1;
 
         if prev_plus_one == 0 {
             return None;
@@ -391,7 +485,8 @@ impl<'a> ValidatedEmitter<'a> {
         }
     }
 
-    /// Flushes all pending literal bytes in chunks of `1..=MAX_LITERAL_RUN`.
+    /// Flushes all pending literal bytes in chunks of `1..=MAX_LITERAL_RUN`
+    /// using bulk `Vec::extend_from_slice` (`memcpy`).
     fn flush_literals(&mut self)
         requires
             old(self).inv(),
@@ -424,24 +519,18 @@ impl<'a> ValidatedEmitter<'a> {
             let ghost after_tag = self.out@;
             assert(after_tag =~= prefix + seq![tag]);
 
-            let mut k: usize = 0;
-            while k < chunk_len
-                invariant
-                    0 <= k <= chunk_len,
-                    start == self.pending_start,
-                    start + chunk_len <= self.pos <= self.input@.len(),
-                    after_tag =~= prefix + seq![tag],
-                    self.out@ =~= after_tag + self.input@.subrange(start as int, (start + k) as int),
-                decreases chunk_len - k,
-            {
-                let b = self.input[start + k];
-                self.out.push(b);
-                assert(self.input@.subrange(start as int, (start + k + 1) as int)
-                    =~= self.input@.subrange(start as int, (start + k) as int).push(b));
-                k += 1;
-            }
+            let chunk_slice = slice_subrange(self.input, start, start + chunk_len);
+            self.out.extend_from_slice(chunk_slice);
 
             proof {
+                assert(chunk_slice@ =~= chunk);
+                assert forall|i: int| 0 <= i < self.out@.len() implies #[trigger]
+                    self.out@[i] == (after_tag + chunk)[i]
+                by {
+                    if i >= after_tag.len() {
+                        assert(cloned::<u8>(chunk[i - after_tag.len()], self.out@[i]));
+                    }
+                };
                 assert(self.out@ =~= prefix + seq![tag] + chunk);
                 assert(mid + chunk =~= self.input@.subrange(0, (start + chunk_len) as int));
                 lemma_decode_spec_append_literal(
@@ -456,6 +545,7 @@ impl<'a> ValidatedEmitter<'a> {
         }
     }
 
+    #[inline]
     fn emit_literal(&mut self)
         requires
             old(self).inv(),
@@ -470,7 +560,9 @@ impl<'a> ValidatedEmitter<'a> {
         self.pos += 1;
     }
 
-    /// Validates an untrusted `(distance, max_len)` match proposal against ground-truth input.
+    /// Validates an untrusted `(distance, max_len)` match proposal against ground-truth input
+    /// using 8-byte `u64` word comparison (`u64_from_le_bytes` + `trailing_zeros`).
+    #[inline]
     fn try_emit_match(&mut self, distance: usize, max_len: usize) -> (emitted: Option<usize>)
         requires
             old(self).inv(),
@@ -499,7 +591,11 @@ impl<'a> ValidatedEmitter<'a> {
 
         let src_start = self.pos - distance;
         let mut matched: usize = 0;
-        while matched < limit
+        let mut diverged = false;
+
+        // Fast 8-byte word comparison loop (works for both non-overlapping and overlapping RLE
+        // matches because `self.input` is immutable).
+        while matched + 8 <= limit
             invariant
                 0 <= matched <= limit,
                 limit <= MAX_MATCH_LEN,
@@ -512,10 +608,67 @@ impl<'a> ValidatedEmitter<'a> {
                     ==> self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int],
             decreases limit - matched,
         {
-            if self.input[src_start + matched] != self.input[self.pos + matched] {
+            let a = read_u64_le(self.input, src_start + matched);
+            let b = read_u64_le(self.input, self.pos + matched);
+            let ghost s1 = self.input@.subrange((src_start + matched) as int, (src_start + matched + 8) as int);
+            let ghost s2 = self.input@.subrange((self.pos + matched) as int, (self.pos + matched + 8) as int);
+            let diff = a ^ b;
+            if diff == 0 {
+                proof {
+                    lemma_u64_le_eq_bytes(s1, s2);
+                    assert forall|m: int| 0 <= m < matched + 8
+                        implies self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int]
+                    by {
+                        if m >= matched {
+                            let j = m - matched;
+                            assert(s1[j] == self.input@[(src_start + m) as int]);
+                            assert(s2[j] == self.input@[(self.pos + m) as int]);
+                        }
+                    };
+                }
+                matched += 8;
+            } else {
+                let tz: u32 = diff.trailing_zeros();
+                proof {
+                    lemma_u64_le_xor_prefix_eq(s1, s2);
+                }
+                let eq_bytes: usize = small_u32_to_usize(tz / 8);
+                proof {
+                    assert forall|m: int| 0 <= m < matched + eq_bytes
+                        implies self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int]
+                    by {
+                        if m >= matched {
+                            let j = m - matched;
+                            assert(s1[j] == self.input@[(src_start + m) as int]);
+                            assert(s2[j] == self.input@[(self.pos + m) as int]);
+                        }
+                    };
+                }
+                matched += eq_bytes;
+                diverged = true;
                 break;
             }
-            matched += 1;
+        }
+
+        if !diverged {
+            while matched < limit
+                invariant
+                    0 <= matched <= limit,
+                    limit <= MAX_MATCH_LEN,
+                    1 <= distance <= self.pos,
+                    src_start == self.pos - distance,
+                    src_start < self.pos,
+                    self.pos + limit <= self.input@.len(),
+                    self.input@.len() <= usize::MAX,
+                    forall|m: int| 0 <= m < matched
+                        ==> self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int],
+                decreases limit - matched,
+            {
+                if self.input[src_start + matched] != self.input[self.pos + matched] {
+                    break;
+                }
+                matched += 1;
+            }
         }
 
         if matched < MIN_MATCH_LEN {
@@ -589,7 +742,6 @@ pub fn encode_verified(input: &[u8]) -> (out: Vec<u8>)
 
     while emitter.pos < input.len()
         invariant
-            heuristic.head@.len() == HASH_TABLE_SIZE,
             emitter.inv(),
             emitter.input@ == input@,
         decreases input@.len() - emitter.pos,

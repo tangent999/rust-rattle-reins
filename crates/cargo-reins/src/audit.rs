@@ -42,7 +42,10 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
-use syn::{Attribute, Expr, ExprCall, ImplItemFn, ItemFn, ItemMod, ItemUse, Lit, Macro, Meta};
+use syn::{
+    Attribute, Block, Expr, ExprCall, ImplItemFn, Item, ItemFn, ItemMod, ItemUse, Lit, Macro, Meta,
+    Stmt,
+};
 
 use crate::config::{ReinsConfig, normalize_rel_path, normalize_slashes};
 
@@ -157,6 +160,7 @@ pub(crate) fn audit_rust_source_with_options(
         forbid_trusted_in_non_spec,
         in_test_or_kani_mod_depth: 0,
         in_kani_harness_fn_depth: 0,
+        in_test_fn_depth: 0,
         allow_cfg_kani_on_current_item: false,
         allow_cfg_verus_only_on_current_item: false,
         violations: Vec::new(),
@@ -182,6 +186,7 @@ struct AuditVisitor<'a> {
     forbid_trusted_in_non_spec: bool,
     in_test_or_kani_mod_depth: usize,
     in_kani_harness_fn_depth: usize,
+    in_test_fn_depth: usize,
     allow_cfg_kani_on_current_item: bool,
     allow_cfg_verus_only_on_current_item: bool,
     violations: Vec<String>,
@@ -235,16 +240,12 @@ impl AuditVisitor<'_> {
                     ),
                 );
             }
-            "trusted"
-                if path_contains_ident(tokens, "verus")
-                    && self.forbid_trusted_in_non_spec
-                    && !self.is_spec_file =>
-            {
+            "trusted" if self.forbid_trusted_in_non_spec && !self.is_spec_file => {
                 self.push_violation(
                     line,
                     &format!(
-                        "forbidden `#[verus::trusted]`{context} in non-spec `src/` (P3-B) -> \
-                         `#[verus::trusted]` bypasses Verus `--no-cheating` and is disallowed in governed implementations."
+                        "forbidden `#[...trusted]` attribute{context} in non-spec `src/` (P3-B) -> \
+                         `#[verus::trusted]` (or imported `#[trusted]`) bypasses Verus `--no-cheating` and is disallowed in governed implementations."
                     ),
                 );
             }
@@ -569,10 +570,7 @@ impl AuditVisitor<'_> {
                             });
                         if (name == "assume" || name == "admit")
                             && !prev_is_dot_or_fn
-                            && matches!(
-                                tokens.get(idx.saturating_add(1)),
-                                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-                            )
+                            && next_is_call_parens(&tokens, idx.saturating_add(1))
                         {
                             let line = ident.span().start().line;
                             self.push_violation(
@@ -628,8 +626,11 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
     }
 
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        let is_test_or_kani_mod =
-            has_cfg_with_ident(&node.attrs, "test") || has_cfg_with_ident(&node.attrs, "kani");
+        // Sound positive cfg check: ONLY modules gated on positive `test` / `kani`
+        // (e.g. `#[cfg(test)]`, `#[cfg(kani)]`, `#[cfg(all(kani, unix))]`) are
+        // exempted. Negated predicates like `#[cfg(not(test))]` or `#[cfg(not(kani))]`
+        // compile in production / Verus and MUST remain fully audited!
+        let is_test_or_kani_mod = has_positive_cfg_gate(&node.attrs, &["test", "kani"]);
         let prev_allow = self.allow_cfg_kani_on_current_item;
         if is_test_or_kani_mod {
             self.allow_cfg_kani_on_current_item = true;
@@ -657,6 +658,9 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
 
         if is_kani_harness || is_test_fn {
             self.allow_cfg_kani_on_current_item = true;
+            if is_test_fn {
+                self.in_test_fn_depth = self.in_test_fn_depth.saturating_add(1);
+            }
             for attr in &node.attrs {
                 self.visit_attribute(attr);
             }
@@ -670,9 +674,19 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
             if is_kani_harness {
                 self.in_kani_harness_fn_depth = self.in_kani_harness_fn_depth.saturating_sub(1);
             }
+            if is_test_fn {
+                self.in_test_fn_depth = self.in_test_fn_depth.saturating_sub(1);
+            }
         } else {
             visit::visit_item_fn(self, node);
         }
+    }
+
+    fn visit_block(&mut self, block: &'ast Block) {
+        if self.in_test_fn_depth > 0 {
+            self.check_unpaired_platform_cfgs_in_test_block(block);
+        }
+        visit::visit_block(self, block);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
@@ -785,6 +799,17 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
                             self.push_violation(
                                 line,
                                 "forbidden always-false `#[cfg(...)]` predicate -> Do not hide code or failing tests behind dead cfg.",
+                            );
+                        }
+                        if self.in_test_fn_depth > 0
+                            && let Some(off_target) = find_off_matrix_target_cfg(&inner)
+                        {
+                            self.push_violation(
+                                line,
+                                &format!(
+                                    "forbidden off-matrix platform `#[cfg(...)]` (`{off_target}`) in `#[test]` (E2-B) -> \
+                                     Do not silence tests behind targets outside the supported CI matrix (linux/macos/windows, x86_64/aarch64)."
+                                ),
                             );
                         }
                         if !self.in_kani_allowed_context()
@@ -903,12 +928,326 @@ fn next_item_after_attrs_is_use(tokens: &[TokenTree], mut idx: usize) -> bool {
     }
 }
 
-pub(crate) fn has_cfg_with_ident(attrs: &[Attribute], needle: &str) -> bool {
+/// Checks whether `tokens[start..]` begins with `(` directly or after an optional
+/// turbofish generic argument list (`::<...>(...)`), catching `admit::<()>()` and
+/// `assume::<bool>(false)` inside `verus! { ... }`.
+fn next_is_call_parens(tokens: &[TokenTree], mut idx: usize) -> bool {
+    if let (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2))) =
+        (tokens.get(idx), tokens.get(idx.saturating_add(1)))
+        && p1.as_char() == ':'
+        && p2.as_char() == ':'
+        && matches!(
+            tokens.get(idx.saturating_add(2)),
+            Some(TokenTree::Punct(lt)) if lt.as_char() == '<'
+        )
+    {
+        idx = idx.saturating_add(2);
+        let mut depth: usize = 0;
+        while let Some(tok) = tokens.get(idx) {
+            if let TokenTree::Punct(p) = tok {
+                match p.as_char() {
+                    '<' => depth = depth.saturating_add(1),
+                    '>' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            idx = idx.saturating_add(1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            idx = idx.saturating_add(1);
+        }
+    }
+    matches!(
+        tokens.get(idx),
+        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+    )
+}
+
+impl AuditVisitor<'_> {
+    fn check_unpaired_platform_cfgs_in_test_block(&mut self, block: &Block) {
+        let mut platform_stmts: Vec<(usize, String)> = Vec::new();
+        for stmt in &block.stmts {
+            for attr in stmt_attributes(stmt) {
+                if attr.path().is_ident("cfg")
+                    && let Meta::List(ref list) = attr.meta
+                {
+                    let inner: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+                    if cfg_mentions_platform_key(&inner) {
+                        let line = attr.pound_token.span.start().line;
+                        let compact = compact_tokens(&inner);
+                        platform_stmts.push((line, compact));
+                    }
+                }
+            }
+        }
+
+        for (line, pred) in &platform_stmts {
+            let complement = complement_cfg_compact(pred);
+            let has_pair = platform_stmts.iter().any(|(_, other)| other == &complement);
+            if !has_pair {
+                self.push_violation(
+                    *line,
+                    &format!(
+                        "forbidden unpaired platform `#[cfg({pred})]` inside `#[test]` body (E2-B) -> \
+                         Pair platform-specific test branches with `#[cfg({complement})]` so every target executes assertions."
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn stmt_attributes(stmt: &Stmt) -> &[Attribute] {
+    match stmt {
+        Stmt::Local(local) => &local.attrs,
+        Stmt::Macro(mac) => &mac.attrs,
+        Stmt::Expr(expr, _) => expr_attributes(expr),
+        Stmt::Item(item) => item_attributes(item),
+    }
+}
+
+fn expr_attributes(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Array(e) => &e.attrs,
+        Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
+        Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::RawAddr(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
+        Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        _ => &[],
+    }
+}
+
+fn item_attributes(item: &Item) -> &[Attribute] {
+    match item {
+        Item::Const(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::ExternCrate(i) => &i.attrs,
+        Item::Fn(i) => &i.attrs,
+        Item::ForeignMod(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Macro(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::TraitAlias(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Union(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+fn compact_tokens(tokens: &[TokenTree]) -> String {
+    let mut out = String::new();
+    for tt in tokens {
+        match tt {
+            TokenTree::Group(g) => {
+                let (open, close) = match g.delimiter() {
+                    Delimiter::Parenthesis => ('(', ')'),
+                    Delimiter::Brace => ('{', '}'),
+                    Delimiter::Bracket => ('[', ']'),
+                    Delimiter::None => ('\0', '\0'),
+                };
+                if open != '\0' {
+                    out.push(open);
+                }
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                out.push_str(&compact_tokens(&inner));
+                if close != '\0' {
+                    out.push(close);
+                }
+            }
+            other => {
+                out.push_str(&other.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn complement_cfg_compact(compact: &str) -> String {
+    if let Some(inner) = compact
+        .strip_prefix("not(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        // Only strip outer `not(...)` if the opening `(` closes at the very end.
+        let mut depth: usize = 0;
+        let mut balanced = true;
+        for ch in inner.chars() {
+            match ch {
+                '(' => depth = depth.saturating_add(1),
+                ')' => {
+                    if depth == 0 {
+                        balanced = false;
+                        break;
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        if balanced && depth == 0 {
+            return String::from(inner);
+        }
+    }
+    format!("not({compact})")
+}
+
+fn cfg_mentions_platform_key(tokens: &[TokenTree]) -> bool {
+    for tt in tokens {
+        match tt {
+            TokenTree::Ident(id)
+                if matches!(
+                    id.to_string().as_str(),
+                    "target_os"
+                        | "target_arch"
+                        | "target_family"
+                        | "target_env"
+                        | "unix"
+                        | "windows"
+                ) =>
+            {
+                return true;
+            }
+            TokenTree::Group(g) => {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                if cfg_mentions_platform_key(&inner) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Returns `Some("key = \"value\"")` if a `cfg(...)` predicate references a target
+/// outside the supported cross-platform CI matrix (`linux`/`macos`/`windows`,
+/// `x86_64`/`aarch64`, `unix`/`windows`, `gnu`/`msvc`/`musl`).
+fn find_off_matrix_target_cfg(tokens: &[TokenTree]) -> Option<String> {
+    let mut idx: usize = 0;
+    while let Some(tt) = tokens.get(idx) {
+        match tt {
+            TokenTree::Ident(id) => {
+                let key = id.to_string();
+                if matches!(
+                    key.as_str(),
+                    "target_os" | "target_arch" | "target_family" | "target_env"
+                ) && matches!(
+                    tokens.get(idx.saturating_add(1)),
+                    Some(TokenTree::Punct(p)) if p.as_char() == '='
+                ) && let Some(TokenTree::Literal(lit)) = tokens.get(idx.saturating_add(2))
+                    && let Ok(lit_str) = syn::parse_str::<syn::LitStr>(&lit.to_string())
+                {
+                    let val = lit_str.value();
+                    let allowed = match key.as_str() {
+                        "target_os" => matches!(val.as_str(), "linux" | "macos" | "windows"),
+                        "target_arch" => matches!(val.as_str(), "x86_64" | "aarch64"),
+                        "target_family" => matches!(val.as_str(), "unix" | "windows"),
+                        "target_env" => matches!(val.as_str(), "gnu" | "msvc" | "musl"),
+                        _ => true,
+                    };
+                    if !allowed {
+                        return Some(format!("{key} = \"{val}\""));
+                    }
+                }
+            }
+            TokenTree::Group(g) => {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                if let Some(found) = find_off_matrix_target_cfg(&inner) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+        idx = idx.saturating_add(1);
+    }
+    None
+}
+
+/// Returns `true` ONLY when `tokens` is a sound **positive** `cfg(...)` predicate
+/// that logically requires at least one flag in `allowed` (e.g. `test` or `kani`)
+/// to be enabled for the item to compile.
+///
+/// Crucially:
+/// - `#[cfg(test)]` -> `true`
+/// - `#[cfg(kani)]` -> `true`
+/// - `#[cfg(any(test, kani))]` -> `true`
+/// - `#[cfg(all(kani, unix))]` -> `true`
+/// - `#[cfg(not(test))]` -> `false` (compiles in production and Verus!)
+/// - `#[cfg(not(kani))]` -> `false` (compiles in production, tests, and Verus!)
+/// - `#[cfg(any(test, all()))]` -> `false` (compiles unconditionally!)
+pub(crate) fn cfg_predicate_requires_any_of(tokens: &[TokenTree], allowed: &[&str]) -> bool {
+    match tokens {
+        [TokenTree::Ident(ident)] => allowed.contains(&ident.to_string().as_str()),
+        [TokenTree::Ident(op), TokenTree::Group(group)]
+            if group.delimiter() == Delimiter::Parenthesis =>
+        {
+            let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+            let args = split_top_level_commas(&inner);
+            match op.to_string().as_str() {
+                "all" => args
+                    .iter()
+                    .any(|arg| cfg_predicate_requires_any_of(arg, allowed)),
+                "any" => {
+                    !args.is_empty()
+                        && args
+                            .iter()
+                            .all(|arg| cfg_predicate_requires_any_of(arg, allowed))
+                }
+                // `not(...)` can NEVER positively guarantee a flag is enabled (fail-closed).
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Checks whether `attrs` contains a sound positive `#[cfg(...)]` gate that
+/// restricts compilation strictly to one of the flags in `allowed`.
+pub(crate) fn has_positive_cfg_gate(attrs: &[Attribute], allowed: &[&str]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
             && matches!(attr.meta, Meta::List(ref list) if {
                 let inner: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
-                predicate_mentions_ident(&inner, needle)
+                cfg_predicate_requires_any_of(&inner, allowed)
             })
     })
 }
@@ -1319,6 +1658,122 @@ mod tests {
         assert!(
             violations.is_empty(),
             "unexpected false positives on clean verus_only use: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn catches_negated_cfg_not_test_and_not_kani_exemption_bypasses() {
+        let sneaky = r#"
+            #[cfg(not(test))]
+            pub mod sneaky_l2 {
+                pub fn divergent(x: u8) -> u8 {
+                    #[cfg(kani)]
+                    {
+                        return 0;
+                    }
+                    x
+                }
+            }
+
+            #[cfg(not(kani))]
+            pub mod sneaky_l3 {
+                use vstd::prelude::*;
+                verus! {
+                    #[verus::trusted]
+                    #[verifier::external_body]
+                    pub fn lying_verified(x: u8) -> (r: u8)
+                        ensures r == 0u8,
+                    {
+                        x
+                    }
+
+                    pub proof fn turbofish_hole() {
+                        admit::<()>();
+                    }
+                }
+            }
+
+            #[cfg(any(test, all()))]
+            pub mod sneaky_any_all {
+                #[trusted]
+                pub fn bare_trusted() {}
+            }
+        "#;
+
+        let violations =
+            audit_rust_source("crates/kernel/src/decode.rs", sneaky).expect("valid Rust");
+        assert!(
+            violations.iter().any(|v| v.contains("P2-A")),
+            "must catch #[cfg(kani)] inside #[cfg(not(test))] mod: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("trusted")),
+            "must catch #[verus::trusted] inside #[cfg(not(kani))] mod: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("external_body")),
+            "must catch #[verifier::external_body] inside #[cfg(not(kani))] mod: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("admit(")),
+            "must catch turbofish admit::<()>() inside verus!: {violations:?}"
+        );
+        assert!(
+            violations.iter().filter(|v| v.contains("trusted")).count() >= 2,
+            "must also catch bare #[trusted] inside #[cfg(any(test, all()))] mod: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn catches_unpaired_and_off_matrix_platform_cfgs_in_tests_while_allowing_paired() {
+        let sneaky_test = r#"
+            #[test]
+            fn silenced_by_freebsd() {
+                #[cfg(target_os = "freebsd")]
+                {
+                    assert_eq!(1, 2);
+                }
+            }
+
+            #[test]
+            fn silenced_by_unpaired_macos() {
+                #[cfg(target_os = "macos")]
+                {
+                    assert_eq!(1, 2);
+                }
+            }
+        "#;
+
+        let violations =
+            audit_rust_source("crates/demo/tests/sneaky.rs", sneaky_test).expect("valid Rust");
+        assert!(
+            violations.iter().any(|v| v.contains("off-matrix")),
+            "must catch off-matrix target_os = \"freebsd\": {violations:?}"
+        );
+        assert!(
+            violations.iter().filter(|v| v.contains("unpaired")).count() >= 2,
+            "must catch unpaired platform cfgs in test bodies: {violations:?}"
+        );
+
+        let valid_paired_test = r#"
+            #[test]
+            fn cross_platform_paired() {
+                #[cfg(not(all(target_os = "windows", target_env = "gnu")))]
+                {
+                    assert_eq!(1, 1);
+                }
+                #[cfg(all(target_os = "windows", target_env = "gnu"))]
+                {
+                    assert_eq!(1, 1);
+                }
+            }
+        "#;
+
+        let clean_violations =
+            audit_rust_source("crates/demo/tests/valid.rs", valid_paired_test).expect("valid Rust");
+        assert!(
+            clean_violations.is_empty(),
+            "paired platform cfgs must be allowed: {clean_violations:?}"
         );
     }
 }

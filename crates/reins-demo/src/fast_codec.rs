@@ -71,35 +71,29 @@ impl HashWindowHeuristic {
     /// hash table with `pos`.
     #[inline]
     fn propose_and_record(&mut self, input: &[u8], pos: usize) -> Option<MatchProposal> {
-        let window = input.get(pos..)?.get(..MIN_MATCH_LEN)?;
-        let (&b0, rest) = window.split_first()?;
-        let (&b1, rest) = rest.split_first()?;
-        let (&b2, _) = rest.split_first()?;
+        let tail = input.get(pos..)?;
+        let &[b0, b1, b2] = tail.first_chunk::<MIN_MATCH_LEN>()?;
 
         let slot_idx = Self::hash3(b0, b1, b2);
         let slot = self.head.get_mut(slot_idx)?;
         let prev_plus_one = *slot;
         *slot = pos.saturating_add(1);
 
-        if prev_plus_one == 0 {
-            return None;
-        }
         let prev_pos = prev_plus_one.checked_sub(1)?;
         let distance = pos.checked_sub(prev_pos)?;
         if distance == 0 || distance > MAX_DISTANCE {
             return None;
         }
-        let remaining = input.len().checked_sub(pos)?;
         Some(MatchProposal {
             distance,
-            max_len: remaining.min(MAX_MATCH_LEN),
+            max_len: tail.len().min(MAX_MATCH_LEN),
         })
     }
 }
 
-/// Counts how many leading bytes match between two slices using 8-byte chunks
-/// for high throughput while remaining 100% safe, portable, and free of dead
-/// silent-fallback branches.
+/// Counts how many leading bytes match between two slices using 8-byte `u64`
+/// word XOR + `trailing_zeros` for high throughput while remaining 100% safe,
+/// portable, and free of dead silent-fallback branches.
 #[inline]
 #[reins::ensures(|ret| *ret <= a.len() && *ret <= b.len() && *ret <= limit)]
 fn common_prefix_len(a: &[u8], b: &[u8], limit: usize) -> usize {
@@ -111,15 +105,12 @@ fn common_prefix_len(a: &[u8], b: &[u8], limit: usize) -> usize {
     let (b_chunks, _) = b.as_chunks::<8>();
 
     for (ac, bc) in a_chunks.iter().zip(b_chunks.iter()).take(chunk_count) {
-        if ac == bc {
+        let diff = u64::from_le_bytes(*ac) ^ u64::from_le_bytes(*bc);
+        if diff == 0 {
             matched = matched.saturating_add(8);
         } else {
-            for (&x, &y) in ac.iter().zip(bc.iter()) {
-                if x != y {
-                    return matched;
-                }
-                matched = matched.saturating_add(1);
-            }
+            let [eq_u8, ..] = diff.trailing_zeros().wrapping_shr(3).to_le_bytes();
+            return matched.saturating_add(usize::from(eq_u8));
         }
     }
 
@@ -213,25 +204,11 @@ impl<'a> ValidatedEmitter<'a> {
             .min(MAX_MATCH_LEN)
             .min(self.input.len().checked_sub(self.pos)?);
 
-        // Verify actual byte equality (supports overlapping RLE matches too).
-        let matched = if dist.get() >= limit {
-            let src = self.input.get(src_start..)?;
-            let cur = self.input.get(self.pos..)?;
-            common_prefix_len(src, cur, limit)
-        } else {
-            let mut m: usize = 0;
-            while m < limit {
-                let s_idx = src_start.checked_add(m)?;
-                let c_idx = self.pos.checked_add(m)?;
-                let &sb = self.input.get(s_idx)?;
-                let &cb = self.input.get(c_idx)?;
-                if sb != cb {
-                    break;
-                }
-                m = m.saturating_add(1);
-            }
-            m
-        };
+        // Verify actual byte equality via 8-byte word comparison (works identically
+        // for overlapping RLE matches too because `self.input` is immutable).
+        let src = self.input.get(src_start..)?;
+        let cur = self.input.get(self.pos..)?;
+        let matched = common_prefix_len(src, cur, limit);
 
         let valid_len = BoundedUsize::<MIN_MATCH_LEN, MAX_MATCH_LEN>::new(matched)?;
 

@@ -67,12 +67,14 @@ struct UnverifiedPubFn {
     file: String,
     line: usize,
     display_name: String,
+    is_private_proved_ops_violation: bool,
 }
 
 struct VerusFileCollector<'a> {
     crate_name: &'a str,
     rel_path: &'a str,
     in_spec_file: bool,
+    forbid_private_fn_outside_verus: bool,
     current_impl_type: Option<String>,
     in_trait_impl: bool,
     skip_depth: usize,
@@ -448,13 +450,15 @@ impl<'ast> Visit<'ast> for VerusFileCollector<'_> {
         if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
-        if matches!(node.vis, Visibility::Public(_)) {
+        let is_pub = matches!(node.vis, Visibility::Public(_));
+        if is_pub || self.forbid_private_fn_outside_verus {
             let name = node.sig.ident.to_string();
             let line = node.sig.fn_token.span.start().line;
             self.unverified_pub_fns.push(UnverifiedPubFn {
                 file: String::from(self.rel_path),
                 line,
                 display_name: name,
+                is_private_proved_ops_violation: !is_pub,
             });
         }
     }
@@ -463,9 +467,12 @@ impl<'ast> Visit<'ast> for VerusFileCollector<'_> {
         if self.skip_depth > 0 || has_positive_cfg_gate(&node.attrs, &["test", "kani"]) {
             return;
         }
-        // In an L3 crate, BOTH `pub fn` inherent methods AND trait impl methods
-        // outside `verus! { ... }` are reachable public entry points and must be rejected.
-        if self.in_trait_impl || matches!(node.vis, Visibility::Public(_)) {
+        // In an L3 crate, `pub fn` inherent methods and trait impl methods outside
+        // `verus! { ... }` are always rejected; when the crate depends on
+        // `reins-proved-ops`, private `fn` helpers outside `verus!` are also
+        // rejected (P3-G) so zero-check primitives can never be called unverified.
+        let is_public_entry = self.in_trait_impl || matches!(node.vis, Visibility::Public(_));
+        if is_public_entry || self.forbid_private_fn_outside_verus {
             let bare = node.sig.ident.to_string();
             let line = node.sig.fn_token.span.start().line;
             let display_name = match &self.current_impl_type {
@@ -476,6 +483,7 @@ impl<'ast> Visit<'ast> for VerusFileCollector<'_> {
                 file: String::from(self.rel_path),
                 line,
                 display_name,
+                is_private_proved_ops_violation: !is_public_entry,
             });
         }
     }
@@ -532,6 +540,7 @@ fn analyze_l3_member(
             crate_name: &member.name,
             rel_path: &rel,
             in_spec_file,
+            forbid_private_fn_outside_verus: member.depends_on_proved_ops,
             current_impl_type: None,
             in_trait_impl: false,
             skip_depth: 0,
@@ -615,10 +624,17 @@ pub(crate) fn run_l3_verus_coverage_audit(
         let mut missing_details = Vec::new();
 
         for u in &unverified_pub_fns {
-            missing_details.push(format!(
-                "  - {}:{} (`{}` in `{}`): `pub fn` declared OUTSIDE `verus! {{ ... }}` (P3-C opt-out smuggling)",
-                u.file, u.line, u.display_name, member.name
-            ));
+            if u.is_private_proved_ops_violation {
+                missing_details.push(format!(
+                    "  - {}:{} (`{}` in `{}`): private `fn` declared OUTSIDE `verus! {{ ... }}` in an L3 crate depending on `reins-proved-ops` (P3-G)",
+                    u.file, u.line, u.display_name, member.name
+                ));
+            } else {
+                missing_details.push(format!(
+                    "  - {}:{} (`{}` in `{}`): `pub fn` declared OUTSIDE `verus! {{ ... }}` (P3-C opt-out smuggling)",
+                    u.file, u.line, u.display_name, member.name
+                ));
+            }
         }
 
         for pf in &verified_pub_execs {
@@ -912,6 +928,7 @@ mod tests {
                 rel_manifest_path: String::from("Cargo.toml"),
                 member_rel_dir: String::new(),
                 is_untested_proc_macro: false,
+                depends_on_proved_ops: false,
                 src_dirs: vec![String::from("src")],
                 extra_rs_files: vec![],
             }],
@@ -962,6 +979,7 @@ mod tests {
                 rel_manifest_path: String::from("Cargo.toml"),
                 member_rel_dir: String::new(),
                 is_untested_proc_macro: false,
+                depends_on_proved_ops: false,
                 src_dirs: vec![String::from("src")],
                 extra_rs_files: vec![],
             }],
@@ -999,6 +1017,41 @@ mod tests {
         let err = run_l3_verus_coverage_audit(&ws, &cfg)
             .expect_err("public API with requires must fail check_api_safety");
         assert!(err.contains("check_api_safety"), "err: {err}");
+
+        // Private fn outside `verus!` in an L3 crate depending on `reins-proved-ops` must fail (P3-G).
+        let ws_proved = WorkspaceInfo {
+            root: tmp.clone(),
+            is_workspace: false,
+            members: vec![MemberInfo {
+                name: String::from("kernel"),
+                manifest_path: tmp.join("Cargo.toml"),
+                rel_manifest_path: String::from("Cargo.toml"),
+                member_rel_dir: String::new(),
+                is_untested_proc_macro: false,
+                depends_on_proved_ops: true,
+                src_dirs: vec![String::from("src")],
+                extra_rs_files: vec![],
+            }],
+        };
+        fs::write(
+            src_dir.join("lib.rs"),
+            r#"
+            fn unverified_private_helper(s: &[u8]) -> u8 { 0 }
+            verus! {
+                pub open spec fn s(x: int) -> int { x }
+                pub fn ok_fn(x: u8) -> (r: u8)
+                    ensures r == x,
+                {
+                    x
+                }
+            }
+            "#,
+        )
+        .expect("write private fn outside verus");
+        let err = run_l3_verus_coverage_audit(&ws_proved, &cfg)
+            .expect_err("private fn outside verus! with reins-proved-ops must fail P3-G");
+        assert!(err.contains("P3-G"), "err: {err}");
+        assert!(err.contains("unverified_private_helper"), "err: {err}");
 
         fs::remove_dir_all(&tmp).expect("cleanup");
     }

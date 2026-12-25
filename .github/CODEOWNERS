@@ -19,4 +19,5 @@
 /crates/cargo-reins/           @tangent999
 /crates/reins-contracts/       @tangent999
 /crates/reins-contracts-macros/ @tangent999
+/crates/reins-proved-ops/      @tangent999
 /tests/regression/             @tangent999

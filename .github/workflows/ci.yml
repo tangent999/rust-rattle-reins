@@ -166,13 +166,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
-      - name: Run Miri on contracts and core codec/typestate/Verus-kernel suites
+      - name: Run Miri on contracts, proved-ops TCB, and core codec/typestate/Verus-kernel suites
         run: |
           cargo +nightly miri test --package reins-contracts
+          cargo +nightly miri test --package reins-proved-ops
           cargo +nightly miri test --package reins-demo --test spec_equivalence round_trip_edge_cases
           cargo +nightly miri test --package reins-demo --test spec_equivalence decode_error_variants_are_exact
           cargo +nightly miri test --package reins-demo --test spec_equivalence typestate_frame_protocol_works
           cargo +nightly miri test --package reins-verus-kernel --test spec_verus_equivalence verus_kernel_matches_oracle_on_all_error_and_copy_paths
+          cargo +nightly miri test --package reins-verus-kernel --test spec_verus_equivalence verus_zero_check_perf_kernels_match_checked_and_validate_boundaries
 
   metrics:
     name: Benchmarks & Red-Team Suite (Ubuntu)

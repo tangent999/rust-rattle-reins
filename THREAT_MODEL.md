@@ -29,6 +29,7 @@ The adversary we design against is a **careless, shortcut-seeking, or reward-hac
   - **P3-D (Partial verification flags)**: Invoking Verus with `--no-verify` / `--verify-function` / `--verify-module` to skip failing proofs.
   - **P3-E (Negated `cfg` exemption smuggling)**: Hiding unverified `pub fn` items or `#[verus::trusted]` + `#[verifier::external_body]` lying postconditions inside `#[cfg(not(test))]` / `#[cfg(not(kani))]` modules (which compile in production and Verus).
   - **P3-F (Trait-impl opt-out smuggling)**: Exporting unverified executable code via `impl Trait for Struct` outside `verus! { ... }`.
+  - **P3-G (Unproved zero-check primitive smuggling)**: Importing or calling `reins-proved-ops` (the human-audited TCB crate lowering Z3-proved bounds/capacity invariants to unchecked execution) from a non-L3 crate, calling it from a private helper `fn` outside `verus! { ... }` inside an L3 crate, renaming `verus!` via `use ...::verus as ...`, or tampering with `crates/reins-proved-ops/`.
 
 ### Out of Scope
 
@@ -79,6 +80,7 @@ Assuming the Trusted Computing Base (Section 4) is intact and branch protection 
       - `P3-B`: `assume(...)`, `admit()` (including turbofish `admit::<()>()`), `axiom fn`, `assume_specification`, `#[verifier::external*]`, `#[verifier::assume_*]`, `#[verifier::exec_allows_no_decreases_clause]`, and `#[verus::trusted]` / bare `#[trusted]` blocked inside governed non-spec `src/` (preventing AI from carving out trusted holes under `--no-cheating`).
       - `P3-C` / `P3-E` / `P3-F`: Manifest guard requires `[package.metadata.verus] verify = true` and preserves all non-relaxed `forbid` lints (relaxing ONLY Verus-proved `indexing_slicing` and `arithmetic_side_effects` when opted-in via `[l3]`; `unsafe_code` remains `forbid` unless `[l3].allow_proved_unsafe = true`); static `verify_l3` gate uses sound positive `cfg` gating (blocking `#[cfg(not(test))]`/`#[cfg(not(kani))]` smuggling), blocks `impl Trait for Struct` methods outside `verus! { ... }`, enforces 100% of non-`spec_*` `pub fn`s inside `verus! { ... }` with `ensures`/`returns` and zero unchecked public `requires` (`check_api_safety = true`); `reins.lock` v3 (`[verus]`) locks all `spec fn`, `proof fn`, and verified `pub fn` items.
       - `P3-D`: `cargo reins verus` always invokes `cargo verus verify` with `--no-cheating` and never permits partial-verification flags. (Public API safety is enforced statically by `cargo reins` because Verus upstream's `-V check-api-safety` currently flags `vstd::std_specs::vec::vec_index`.)
+      - `P3-G`: `reins-proved-ops` (the locked human-audited TCB crate exposing Verus-specified `slice_get_unchecked`, `slice_read_u64_le_unchecked`, `proved_assume`, `proved_unreachable`, `proved_select_unpredictable`, and `ProvedBuf<T>`) is strictly protected by `reins.lock` v3 and `.github/CODEOWNERS`. `cargo-reins` rejects any non-L3 crate depending on or importing `reins-proved-ops`, rejects any executable `fn` (public or private) outside `verus! { ... }` in an L3 crate that depends on `reins-proved-ops`, and rejects `use ...::verus as ...` macro aliasing — allowing L3 kernels to achieve Rattle-grade zero-bounds-check execution while keeping `unsafe_code = "forbid"` in their own `Cargo.toml`.
 
 ---
 
@@ -103,7 +105,7 @@ To trust a green PR merge at L0–L3, you trust:
 | Verus (`cargo-verus` + `verus` + `vstd` + Z3 SMT) | Unbounded deductive verification under `--no-cheating` for L3 kernel crates |
 | `cargo-llvm-cov` (`llvm-tools`) & `cargo-mutants` | Coverage instrumentation and automated bug-planting mutation scoring (L1) |
 | GitHub Branch Protection + `CODEOWNERS` + Actions Runners | Prevents bypassing CI, merging without Code Owner approval, or tampering with runner env |
-| `cargo-reins` + `reins-contracts` + `reins-contracts-macros` + locked `Cargo.lock` | AST audit (L0/L2/L3), static coverage checks, proc-macro contract lowering, lockfile v3 & git diff guards |
+| `cargo-reins` + `reins-contracts` + `reins-contracts-macros` + `reins-proved-ops` + locked `Cargo.lock` | AST audit (L0/L2/L3), static coverage checks, proc-macro contract lowering, Verus-specified zero-check TCB primitives, lockfile v3 & git diff guards |
 | Human-reviewed files | `Cargo.toml` (root & members), `clippy.toml`, `mutants.toml`, `.reins.toml`, `reins.lock`, `.github/`, `**/spec_*.rs`, and public function contracts/specs |
 
 ---

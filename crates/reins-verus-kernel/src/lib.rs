@@ -18,10 +18,15 @@
 
 pub mod decode_kernel;
 pub mod encode_kernel;
+pub mod perf_kernels;
 pub mod spec_codec;
+pub mod spec_kernels;
 
-pub use decode_kernel::decode_verified;
-pub use encode_kernel::{encode_verified, round_trip_verified};
+pub use decode_kernel::{decode_verified, decode_zero_check};
+pub use encode_kernel::{
+    encode_verified, encode_zero_check, round_trip_verified, round_trip_zero_check,
+};
+pub use perf_kernels::{VerifiedCsrMatrix, VerifiedIndexMap, VerifiedSortedVec};
 pub use spec_codec::{
     DEFAULT_MAX_OUTPUT, DecodeError, MAX_DISTANCE, MAX_LITERAL_RUN, MAX_MATCH_LEN, MIN_MATCH_LEN,
 };

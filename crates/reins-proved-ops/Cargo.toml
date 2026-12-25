@@ -1,0 +1,57 @@
+[package]
+name = "reins-proved-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Human-audited, Verus-specified TCB primitives that lower L3 unbounded deductive proofs directly to zero-bounds-check, zero-zero-fill, LLVM-assume-guided execution."
+keywords = ["verus", "verification", "performance", "zero-check", "bounds-check"]
+categories = ["development-tools::testing", "algorithms"]
+
+[dependencies]
+vstd = "0.0.0-2026-12-20-0236"
+
+[package.metadata.verus]
+verify = true
+
+# Human-owned TCB crate lint policy:
+# Relaxes ONLY `unsafe_code` (strictly encapsulated behind Verus `requires`
+# preconditions and `debug_assert!` checks). Every other workspace `forbid`
+# lint remains strictly enforced (`unwrap_used`, `expect_used`, `panic`,
+# `allow_attributes`, `indexing_slicing`, `arithmetic_side_effects`, etc.).
+[lints.rust]
+unused_must_use = "forbid"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_only)'] }
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+panic_in_result_fn = "forbid"
+unwrap_in_result = "forbid"
+unreachable = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+dbg_macro = "forbid"
+exit = "forbid"
+get_unwrap = "forbid"
+disallowed_methods = "forbid"
+indexing_slicing = "forbid"
+string_slice = "forbid"
+arithmetic_side_effects = "forbid"
+cast_possible_truncation = "forbid"
+cast_sign_loss = "forbid"
+cast_possible_wrap = "forbid"
+cast_lossless = "forbid"
+fn_to_numeric_cast = "forbid"
+char_lit_as_u8 = "forbid"
+ptr_as_ptr = "forbid"
+let_underscore_must_use = "forbid"
+let_underscore_untyped = "forbid"
+mem_forget = "forbid"
+allow_attributes = "forbid"
+float_cmp = "forbid"
+large_stack_arrays = "forbid"

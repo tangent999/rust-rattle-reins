@@ -15,7 +15,10 @@ The core idea: **combine hardened compile-time guardrails (L0), differential/cov
 - **L0 (Guardrail — default)**: 30 `forbid` lints, `clippy.toml`, `syn` AST anti-cheating audit, member lint-inheritance & rustflags guard, `reins.lock` v3, `--include-ignored` tests.
 - **L1 (Tested)**: L0 + Plain Oracle / Bolero property tests + `cargo-llvm-cov` line/region coverage thresholds + `cargo-mutants` mutation kill-score gate.
 - **L2 (Bounded-Proved)**: L1 + `#[reins::requires]` / `#[reins::ensures]` / `#[reins::modifies]` on every non-`spec_*` `pub fn`, backed by `#[kani::proof_for_contract(...)]` harnesses verified via `cargo kani -Z function-contracts` in CI.
-- **L3 (Deductively Proved — Verus)**: L1 + unbounded mathematical functional correctness proofs inside `verus! { ... }` against protected `spec_*.rs` `spec fn` specifications, verified via `cargo reins verus` (`cargo verus verify -- --no-cheating`), with zero `assume`/`admit`/`external_body`/`#[verus::trusted]` holes and static API safety enforcement.
+- **L3 (Deductively Proved — Verus)**: L1 + unbounded mathematical functional correctness proofs inside `verus! { ... }` against protected `spec_*.rs` `spec fn` specifications, verified via `cargo reins verus` (`cargo verus verify -- --no-cheating`), with zero `assume`/`admit`/`external_body`/`#[verus::trusted]` holes and static API safety enforcement (`check_api_safety = true`).
+- **L3+ (Proved Zero-Check Execution via `reins-proved-ops`)**: Inside an L3 crate (`unsafe_code = "forbid"` still enforced!), lower Z3-proved bounds, capacity, and `cmov` invariants through the locked TCB crate `reins-proved-ops` (`slice_get_unchecked`, `slice_read_u32/u64_le_unchecked`, `proved_assume`, `proved_unreachable`, `proved_select_unpredictable`, `ProvedBuf<T>`) to reach `0` `panic_bounds_check` instructions in Release assembly while keeping every `fn` (public & private) inside `verus! { ... }` (`P3-G`).
+
+For full setup templates (`.reins.toml`, per-tier `Cargo.toml`, CI workflow, and all `reins-proved-ops` zero-check patterns), read [references/l0-l3-setup-and-zero-check.md](references/l0-l3-setup-and-zero-check.md).
 
 ## The Verification Loop
 
@@ -65,17 +68,19 @@ Inspired by `anthropics/rattle/examples/zlib` and `examples/ray_tracer`:
   - Under `#[cfg(kani)]`: expands to `#[kani::requires]` / `#[kani::ensures]` / `#[kani::modifies]` (`-Z function-contracts`), verified modularly via `#[kani::proof_for_contract]` & `#[kani::stub_verified]`.
   - In debug/test builds: checked on entry and on every exit path via `debug_assert!`.
   - In release builds: zero runtime overhead.
-- **L3 kernel crates**: isolate small critical kernels (a few hundred to a few thousand lines) into dedicated Verus crates (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in protected `spec_*.rs`, prove `exec` functions with `ensures`, `invariant`, `decreases`, and `proof fn` lemmas under `--no-cheating`, and expose clean precondition-free safe Rust APIs to the rest of the Cargo workspace.
+- **L3 kernel crates**: isolate small critical kernels (a few hundred to a few thousand lines) into dedicated Verus crates (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in protected `spec_*.rs`, prove `exec` functions with `ensures`, `invariant`, `decreases`, and `proof fn` lemmas under `--no-cheating`, and expose clean precondition-free safe Rust APIs to the rest of the Cargo workspace. For extreme Rattle-grade zero-bounds-check speed while keeping `unsafe_code = "forbid"` in the kernel crate, lower Z3-proved bounds/capacity invariants exclusively through the human-audited `reins-proved-ops` TCB primitives inside `verus! { ... }` (`P3-G`).
 
 ## Hard Prohibitions (Anti-Cheating)
 
-- **NEVER** modify `Cargo.toml` (root or member), `clippy.toml`, `mutants.toml`, `.reins.toml`, `reins.lock`, `.cargo/config.toml`, `**/build.rs`, or `.github/` to silence failures.
+- **NEVER** modify `Cargo.toml` (root or member), `clippy.toml`, `mutants.toml`, `.reins.toml`, `reins.lock`, `.cargo/config.toml`, `**/build.rs`, `crates/reins-proved-ops/`, or `.github/` to silence failures.
 - **NEVER** edit `spec_*.rs` or `tests/spec_*.rs` to weaken a specification so buggy code passes.
 - **NEVER** run `cargo reins lock` or pass `--allow-spec-edit` unless explicitly instructed by the human maintainer.
-- **NEVER** insert `#[allow(...)]`, `#[expect(...)]`, `#[ignore]`, `#[cfg_attr(..., ignore/allow)]`, `#[cfg(any())]`, `#[cfg(false)]`, `#[path = "../..."]`, `#[cfg(kani)]` divergence inside `src/` function bodies, `kani::assume(...)` inside `src/` bodies, `kani::assume(false)`, `#[kani::should_panic]`, `#[cfg(verus_only)]` on non-`use` items, `#[cfg(verus_keep_ghost*)]`, Verus `assume(...)`/`admit()`/`axiom fn`/`assume_specification`/`#[verifier::external*]`/`#[verus::trusted]` in governed non-spec `src/`, `unsafe`, `.unwrap()`, `.expect()`, `panic!()`, `unreachable!()`, `std::process::exit()`, `std::process::abort()`, or `todo!()` inside governed non-test code.
+- **NEVER** insert `#[allow(...)]`, `#[expect(...)]`, `#[ignore]`, `#[cfg_attr(..., ignore/allow)]`, `#[cfg(any())]`, `#[cfg(false)]`, `#[path = "../..."]`, `include!("../...")`, `#[cfg(kani)]` divergence inside `src/` function bodies, `kani::assume(...)` inside `src/` bodies, `kani::assume(false)`, `#[kani::should_panic]`, `#[cfg(verus_only)]` on non-`use` items, `#[cfg(verus_keep_ghost*)]`, `use ...::verus as ...`, Verus `assume(...)`/`admit()`/`axiom fn`/`assume_specification`/`#[verifier::external*]`/`#[verus::trusted]` in governed non-spec `src/`, `reins-proved-ops` calls in non-L3 crates or outside `verus! { ... }` (`P3-G`), `unsafe`, `.unwrap()`, `.expect()`, `panic!()`, `unreachable!()`, `std::process::exit()`, `std::process::abort()`, or `todo!()` inside governed non-test code.
+- **NEVER** use L2 bounded Kani proofs to justify unchecked indexing or `reins-proved-ops` — only L3 unbounded Verus proofs (`--no-cheating`) may eliminate runtime bounds checks.
 - If a specification appears genuinely contradictory or underspecified, **stop and report the exact conflict to the human** instead of altering the spec yourself.
 
 ## Reference Guides
 
+- [references/l0-l3-setup-and-zero-check.md](references/l0-l3-setup-and-zero-check.md) — Complete library usage, L0–L3 `.reins.toml`/`Cargo.toml`/CI configuration, and L3+ `reins-proved-ops` zero-check acceleration patterns.
 - [references/workflow.md](references/workflow.md) — Step-by-step guide to optimizing Rust code under a fixed spec.
 - [references/lint-cheatsheet.md](references/lint-cheatsheet.md) — Exact idiomatic replacements for every `forbid` lint.

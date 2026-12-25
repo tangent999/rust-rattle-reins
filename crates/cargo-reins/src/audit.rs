@@ -43,11 +43,11 @@ use std::path::{Path, PathBuf};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, ExprCall, ImplItemFn, Item, ItemFn, ItemMod, ItemUse, Lit, Macro, Meta,
-    Stmt,
+    Attribute, Block, Expr, ExprCall, ExprPath, ImplItemFn, Item, ItemFn, ItemMod, ItemUse, Lit,
+    Macro, Meta, Stmt, UseTree,
 };
 
-use crate::config::{ReinsConfig, normalize_rel_path, normalize_slashes};
+use crate::config::{ReinsConfig, WorkspaceInfo, normalize_rel_path, normalize_slashes};
 
 pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if !dir.exists() {
@@ -74,7 +74,8 @@ pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(),
 }
 
 /// Runs the AST-based anti-cheating source audit across all governed Rust files.
-pub(crate) fn run_source_audit(root: &Path, cfg: &ReinsConfig) -> Result<(), String> {
+pub(crate) fn run_source_audit(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<(), String> {
+    let root = &ws.root;
     println!(
         "[reins 1/6] Auditing governed Rust AST ({}) for L0/L2/L3 bypass attempts...",
         cfg.scan_dirs.join(", ")
@@ -100,11 +101,13 @@ pub(crate) fn run_source_audit(root: &Path, cfg: &ReinsConfig) -> Result<(), Str
             .map_err(|err| format!("Failed to read `{}`: {err}", path.display()))?;
         let rel = normalize_rel_path(root, path).unwrap_or_else(|| path.display().to_string());
         let is_spec_file = cfg.is_spec_rs_file(&rel);
+        let in_l3_member = cfg.is_in_l3_member(ws, &rel);
         let file_violations = audit_rust_source_with_options(
             &rel,
             &content,
             is_spec_file,
             cfg.l3.forbid_trusted_in_non_spec,
+            in_l3_member,
         )?;
         violations.extend(file_violations);
     }
@@ -133,7 +136,8 @@ pub(crate) fn audit_rust_source(rel_path: &str, content: &str) -> Result<Vec<Str
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|f| f.starts_with("spec_") && f.ends_with(".rs"));
-    audit_rust_source_with_options(rel_path, content, is_spec_file, true)
+    let in_l3_member = norm.contains("/kernel/") || norm.starts_with("crates/reins-verus-kernel/");
+    audit_rust_source_with_options(rel_path, content, is_spec_file, true, in_l3_member)
 }
 
 /// Parses and audits a single Rust source file with explicit spec/L3 context.
@@ -142,6 +146,7 @@ pub(crate) fn audit_rust_source_with_options(
     content: &str,
     is_spec_file: bool,
     forbid_trusted_in_non_spec: bool,
+    in_l3_member: bool,
 ) -> Result<Vec<String>, String> {
     let syntax_tree = syn::parse_file(content).map_err(|err| {
         format!("Failed to parse `{rel_path}` as valid Rust (fail-closed): {err}")
@@ -151,11 +156,14 @@ pub(crate) fn audit_rust_source_with_options(
     let in_test_file = is_test_or_harness_file(&norm);
     let in_contracts_crate = norm.starts_with("crates/reins-contracts/")
         || norm.starts_with("crates/reins-contracts-macros/");
+    let in_proved_ops_tcb_crate = norm.starts_with("crates/reins-proved-ops/");
 
     let mut visitor = AuditVisitor {
         rel_path,
         in_test_file,
         in_contracts_crate,
+        in_proved_ops_tcb_crate,
+        in_l3_member,
         is_spec_file,
         forbid_trusted_in_non_spec,
         in_test_or_kani_mod_depth: 0,
@@ -182,6 +190,8 @@ struct AuditVisitor<'a> {
     rel_path: &'a str,
     in_test_file: bool,
     in_contracts_crate: bool,
+    in_proved_ops_tcb_crate: bool,
+    in_l3_member: bool,
     is_spec_file: bool,
     forbid_trusted_in_non_spec: bool,
     in_test_or_kani_mod_depth: usize,
@@ -204,6 +214,66 @@ impl AuditVisitor<'_> {
         !self.in_test_file && !self.in_contracts_crate && self.in_test_or_kani_mod_depth == 0
     }
 
+    fn check_proved_ops_use_tree(&mut self, tree: &UseTree, line: usize) {
+        match tree {
+            UseTree::Path(p) => {
+                if p.ident == "reins_proved_ops"
+                    && !self.in_l3_member
+                    && !self.in_proved_ops_tcb_crate
+                    && self.in_verus_governed_src()
+                {
+                    self.push_violation(
+                        line,
+                        "forbidden `use reins_proved_ops::...` in non-L3 crate (P3-G) -> \
+                         Proved zero-check primitives may ONLY be used inside `L3` Verus-verified crates.",
+                    );
+                }
+                self.check_proved_ops_use_tree(&p.tree, line);
+            }
+            UseTree::Name(n) => {
+                if n.ident == "reins_proved_ops"
+                    && !self.in_l3_member
+                    && !self.in_proved_ops_tcb_crate
+                    && self.in_verus_governed_src()
+                {
+                    self.push_violation(
+                        line,
+                        "forbidden `use reins_proved_ops` in non-L3 crate (P3-G) -> \
+                         Proved zero-check primitives may ONLY be used inside `L3` Verus-verified crates.",
+                    );
+                }
+            }
+            UseTree::Rename(r) => {
+                if r.ident == "reins_proved_ops"
+                    && !self.in_l3_member
+                    && !self.in_proved_ops_tcb_crate
+                    && self.in_verus_governed_src()
+                {
+                    self.push_violation(
+                        line,
+                        "forbidden renamed import of `reins_proved_ops` in non-L3 crate (P3-G).",
+                    );
+                }
+                if (r.ident == "verus" || r.ident == "verus_")
+                    && r.rename != r.ident
+                    && self.in_verus_governed_src()
+                {
+                    self.push_violation(
+                        line,
+                        "forbidden renaming of `verus!` macro (`use ...::verus as ...`) in governed `src/` (P3-C) -> \
+                         Invoke `verus! { ... }` directly so static L3 coverage and anti-cheating audits remain sound.",
+                    );
+                }
+            }
+            UseTree::Group(g) => {
+                for item in &g.items {
+                    self.check_proved_ops_use_tree(item, line);
+                }
+            }
+            UseTree::Glob(_) => {}
+        }
+    }
+
     fn check_verus_forbidden_attr(
         &mut self,
         line: usize,
@@ -215,6 +285,7 @@ impl AuditVisitor<'_> {
             return;
         }
         match ident {
+            "external_body" if self.in_proved_ops_tcb_crate => {}
             "external_body"
             | "external_fn_specification"
             | "external_trait_specification"
@@ -240,7 +311,11 @@ impl AuditVisitor<'_> {
                     ),
                 );
             }
-            "trusted" if self.forbid_trusted_in_non_spec && !self.is_spec_file => {
+            "trusted"
+                if self.forbid_trusted_in_non_spec
+                    && !self.is_spec_file
+                    && !self.in_proved_ops_tcb_crate =>
+            {
                 self.push_violation(
                     line,
                     &format!(
@@ -542,6 +617,18 @@ impl AuditVisitor<'_> {
                             ),
                         );
                     }
+                    if name == "reins_proved_ops"
+                        && !self.in_l3_member
+                        && !self.in_proved_ops_tcb_crate
+                        && self.in_verus_governed_src()
+                    {
+                        let line = ident.span().start().line;
+                        self.push_violation(
+                            line,
+                            "forbidden `reins_proved_ops` reference inside macro token stream in non-L3 crate (P3-G) -> \
+                             Proved zero-check primitives may ONLY be used inside `L3` Verus-verified crates.",
+                        );
+                    }
                     // Detect `kani::assume(...)` smuggled inside `macro_rules!`.
                     if name == "kani"
                         && let Some(TokenTree::Punct(p1)) = tokens.get(idx.saturating_add(1))
@@ -616,6 +703,8 @@ impl AuditVisitor<'_> {
 
 impl<'ast> Visit<'ast> for AuditVisitor<'_> {
     fn visit_item_use(&mut self, node: &'ast ItemUse) {
+        let line = node.use_token.span.start().line;
+        self.check_proved_ops_use_tree(&node.tree, line);
         let prev = self.allow_cfg_verus_only_on_current_item;
         self.allow_cfg_verus_only_on_current_item = true;
         for attr in &node.attrs {
@@ -623,6 +712,30 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
         }
         self.allow_cfg_verus_only_on_current_item = prev;
         visit::visit_use_tree(self, &node.tree);
+    }
+
+    fn visit_expr_path(&mut self, node: &'ast ExprPath) {
+        if !self.in_l3_member
+            && !self.in_proved_ops_tcb_crate
+            && self.in_verus_governed_src()
+            && node
+                .path
+                .segments
+                .iter()
+                .any(|s| s.ident == "reins_proved_ops")
+        {
+            let line = node
+                .path
+                .segments
+                .first()
+                .map_or(1, |s| s.ident.span().start().line);
+            self.push_violation(
+                line,
+                "forbidden direct call to `reins_proved_ops::...` in non-L3 crate (P3-G) -> \
+                 Proved zero-check primitives may ONLY be used inside `L3` Verus-verified crates.",
+            );
+        }
+        visit::visit_expr_path(self, node);
     }
 
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
@@ -867,6 +980,22 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
                         line,
                         "forbidden `dbg!()` debug macro -> Remove debug macros before verification.",
                     );
+                }
+                "include" => {
+                    if let Ok(lit_str) = syn::parse2::<syn::LitStr>(mac.tokens.clone()) {
+                        let val = lit_str.value();
+                        let norm = val.replace('\\', "/");
+                        let is_abs = Path::new(&val).is_absolute() || norm.starts_with('/');
+                        let escapes = norm.split('/').any(|seg| seg == "..");
+                        if is_abs || escapes {
+                            self.push_violation(
+                                line,
+                                &format!(
+                                    "forbidden `include!(\"{val}\")` escaping module tree (P2-D) -> Keep all source files inside audited workspace directories."
+                                ),
+                            );
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1774,6 +1903,64 @@ mod tests {
         assert!(
             clean_violations.is_empty(),
             "paired platform cfgs must be allowed: {clean_violations:?}"
+        );
+    }
+
+    #[test]
+    fn catches_p3g_proved_ops_in_non_l3_and_verus_alias_and_include_escape() {
+        let sneaky_non_l3 = r#"
+            use reins_proved_ops::slice_get_unchecked;
+            include!("../outside.rs");
+
+            pub fn bad(s: &[u8]) -> u8 {
+                *reins_proved_ops::slice_get_unchecked(s, 0)
+            }
+        "#;
+        let violations =
+            audit_rust_source("crates/demo/src/bad.rs", sneaky_non_l3).expect("valid Rust");
+        assert!(
+            violations.iter().any(|v| v.contains("P3-G")),
+            "must catch reins_proved_ops in non-L3 crate: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("P2-D")),
+            "must catch escaping include!(\"../outside.rs\"): {violations:?}"
+        );
+
+        let sneaky_alias = r#"
+            use vstd::prelude::verus as v;
+            v! {
+                pub fn hidden() -> u8 { 1 }
+            }
+        "#;
+        let alias_violations =
+            audit_rust_source("crates/kernel/src/bad.rs", sneaky_alias).expect("valid Rust");
+        assert!(
+            alias_violations.iter().any(|v| v.contains("P3-C")),
+            "must catch renamed verus! macro import: {alias_violations:?}"
+        );
+
+        let valid_l3_proved_ops = r#"
+            use reins_proved_ops::slice_get_unchecked;
+            use vstd::prelude::*;
+            verus! {
+                pub fn ok(s: &[u8]) -> (r: Option<u8>)
+                    ensures true,
+                {
+                    if s.len() > 0 {
+                        Some(*slice_get_unchecked(s, 0))
+                    } else {
+                        None
+                    }
+                }
+            }
+        "#;
+        let l3_violations =
+            audit_rust_source("crates/reins-verus-kernel/src/ok.rs", valid_l3_proved_ops)
+                .expect("valid Rust");
+        assert!(
+            l3_violations.is_empty(),
+            "clean L3 usage of reins_proved_ops must pass: {l3_violations:?}"
         );
     }
 }

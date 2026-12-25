@@ -4,6 +4,7 @@ members = [
     "crates/cargo-reins",
     "crates/reins-contracts",
     "crates/reins-contracts-macros",
+    "crates/reins-proved-ops",
     "crates/reins-demo",
     "crates/reins-verus-kernel",
     "tests/metrics",
@@ -11,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"

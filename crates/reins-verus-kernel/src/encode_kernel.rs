@@ -11,10 +11,15 @@
 //!   the ghost invariant that `decode_spec(out@)` always reconstructs
 //!   `input@[0..pending_start]` within `2 * pending_start` bytes.
 
+use reins_proved_ops::{
+    ProvedBuf, array_get_unchecked, array_set_unchecked, proved_add, proved_sub,
+    proved_u32_to_usize, proved_usize_to_u8, slice_get_unchecked, slice_read_u32_le_unchecked,
+    slice_read_u64_le_unchecked,
+};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
-use crate::decode_kernel::decode_verified;
+use crate::decode_kernel::{decode_verified, decode_zero_check};
 use crate::spec_codec::{DecodeError, MAX_DISTANCE, MAX_LITERAL_RUN, MAX_MATCH_LEN, MIN_MATCH_LEN};
 #[cfg(verus_only)]
 use crate::spec_codec::{decode_from, decode_spec, spec_copy_back, spec_result_view};
@@ -773,6 +778,416 @@ pub fn round_trip_verified(input: &[u8]) -> (res: Result<Vec<u8>, DecodeError>)
 {
     let encoded = encode_verified(input);
     decode_verified(encoded.as_slice(), input.len())
+}
+
+// ==============================================================================
+// L3+ Proved Zero-Check Encoder (`encode_zero_check`) & Round-Trip Theorem
+// ==============================================================================
+
+impl HashWindowHeuristic {
+    /// Zero-bounds-check match proposal using single-instruction 32-bit word hash
+    /// (`slice_read_u32_le_unchecked`) and unchecked stack hash-table indexing
+    /// (`array_get_unchecked` / `array_set_unchecked`).
+    #[inline(always)]
+    fn propose_and_record_zero_check(
+        &mut self,
+        input: &[u8],
+        pos: usize,
+    ) -> (prop: Option<(usize, usize)>)
+        requires
+            pos < input@.len(),
+    {
+        let remaining = proved_sub(input.len(), pos);
+        if remaining < MIN_MATCH_LEN {
+            return None;
+        }
+        let slot_idx: usize = if remaining >= 4 {
+            let word = slice_read_u32_le_unchecked(input, pos);
+            let mixed: u32 = (word & 0x00FF_FFFFu32).wrapping_mul(0x1E35_A7BDu32);
+            let top: u8 = ((mixed >> 24) & 0xFFu32) as u8;
+            usize::from(top)
+        } else {
+            let b0 = *slice_get_unchecked(input, pos);
+            let b1 = *slice_get_unchecked(input, proved_add(pos, 1));
+            let b2 = *slice_get_unchecked(input, proved_add(pos, 2));
+            Self::hash3(b0, b1, b2)
+        };
+
+        let prev_plus_one = *array_get_unchecked(&self.head, slot_idx);
+        array_set_unchecked(&mut self.head, slot_idx, proved_add(pos, 1));
+
+        if prev_plus_one == 0 {
+            return None;
+        }
+        let prev_pos = proved_sub(prev_plus_one, 1);
+        if prev_pos >= pos {
+            return None;
+        }
+        let distance = proved_sub(pos, prev_pos);
+        if distance == 0 || distance > MAX_DISTANCE {
+            return None;
+        }
+        let max_len = if remaining < MAX_MATCH_LEN {
+            remaining
+        } else {
+            MAX_MATCH_LEN
+        };
+        Some((distance, max_len))
+    }
+}
+
+/// Zero-check, zero-reallocation verified emitter backed by [`ProvedBuf<u8>`].
+///
+/// Proves the tight capacity invariant `out@.len() <= pending_start + pending_start / 128`
+/// so a single pre-allocation of `input.len() + input.len() / 128 + 1` bytes
+/// eliminates EVERY capacity check and reallocation branch for the entire encode pass.
+struct ZeroCheckEmitter<'a> {
+    input: &'a [u8],
+    pos: usize,
+    pending_start: usize,
+    out: ProvedBuf<u8>,
+}
+
+impl<'a> ZeroCheckEmitter<'a> {
+    spec fn inv(&self) -> bool {
+        &&& self.pending_start <= self.pos <= self.input@.len()
+        &&& self.input@.len() <= usize::MAX / 2
+        &&& decode_spec(self.out@, self.input@.len())
+            == Ok(self.input@.subrange(0, self.pending_start as int))
+        &&& self.out@.len() <= self.pending_start + self.pending_start / 128
+        &&& (self.pending_start == 0 <==> self.out@.len() == 0)
+        &&& self.out.spec_cap() >= self.input@.len() + self.input@.len() / 128 + 1
+    }
+
+    fn new(input: &'a [u8]) -> (e: Self)
+        requires
+            input@.len() <= usize::MAX / 2,
+        ensures
+            e.inv(),
+            e.input@ == input@,
+            e.pos == 0,
+            e.pending_start == 0,
+    {
+        let max_cap: usize = proved_add(proved_add(input.len(), input.len() / 128), 1);
+        let out: ProvedBuf<u8> = ProvedBuf::with_capacity(max_cap);
+        assert(input@.subrange(0, 0) =~= Seq::<u8>::empty());
+        ZeroCheckEmitter {
+            input,
+            pos: 0,
+            pending_start: 0,
+            out,
+        }
+    }
+
+    /// Flushes all pending literal bytes into pre-reserved `ProvedBuf<u8>` spare
+    /// capacity with zero bounds checks and zero capacity checks.
+    #[inline]
+    fn flush_literals(&mut self)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).input@ == old(self).input@,
+            final(self).pos == old(self).pos,
+            final(self).pending_start == final(self).pos,
+            final(self).input@.len() <= usize::MAX / 2,
+            decode_spec(final(self).out@, final(self).input@.len())
+                == Ok(final(self).input@.subrange(0, final(self).pos as int)),
+            final(self).out@.len() <= final(self).pos + final(self).pos / 128 + 1,
+            (final(self).pos == 0 <==> final(self).out@.len() == 0),
+            final(self).out.spec_cap() >= final(self).input@.len() + final(self).input@.len() / 128 + 1,
+    {
+        while proved_sub(self.pos, self.pending_start) >= MAX_LITERAL_RUN
+            invariant
+                self.inv(),
+                self.input@ == old(self).input@,
+                self.pos == old(self).pos,
+            decreases self.pos - self.pending_start,
+        {
+            let start: usize = self.pending_start;
+            let tag: u8 = 127u8;
+            let ghost prefix = self.out@;
+            let ghost mid = self.input@.subrange(0, start as int);
+            let ghost chunk = self.input@.subrange(start as int, (start + MAX_LITERAL_RUN) as int);
+
+            self.out
+                .extend_tag_and_subslice_unchecked(tag, self.input, start, MAX_LITERAL_RUN);
+
+            proof {
+                assert(mid + chunk =~= self.input@.subrange(0, (start + MAX_LITERAL_RUN) as int));
+                lemma_decode_spec_append_literal(
+                    prefix,
+                    mid,
+                    chunk,
+                    tag,
+                    self.input@.len(),
+                );
+            }
+            self.pending_start = proved_add(start, MAX_LITERAL_RUN);
+        }
+
+        if self.pending_start < self.pos {
+            let start: usize = self.pending_start;
+            let chunk_len: usize = proved_sub(self.pos, start);
+            let tag: u8 = proved_usize_to_u8(proved_sub(chunk_len, 1));
+            let ghost prefix = self.out@;
+            let ghost mid = self.input@.subrange(0, start as int);
+            let ghost chunk = self.input@.subrange(start as int, (start + chunk_len) as int);
+
+            self.out
+                .extend_tag_and_subslice_unchecked(tag, self.input, start, chunk_len);
+
+            proof {
+                assert(mid + chunk =~= self.input@.subrange(0, (start + chunk_len) as int));
+                lemma_decode_spec_append_literal(
+                    prefix,
+                    mid,
+                    chunk,
+                    tag,
+                    self.input@.len(),
+                );
+            }
+            self.pending_start = self.pos;
+        }
+    }
+
+    #[inline(always)]
+    fn emit_literal(&mut self)
+        requires
+            old(self).inv(),
+            old(self).pos < old(self).input@.len(),
+        ensures
+            final(self).inv(),
+            final(self).input@ == old(self).input@,
+            final(self).pos == old(self).pos + 1,
+    {
+        self.pos = proved_add(self.pos, 1);
+    }
+
+    /// Validates an untrusted `(distance, max_len)` match proposal using
+    /// single-instruction unaligned 64-bit loads (`slice_read_u64_le_unchecked`),
+    /// zero-bounds-check tail bytes, and zero-capacity-check token emission.
+    #[inline(always)]
+    fn try_emit_match(&mut self, distance: usize, max_len: usize) -> (emitted: Option<usize>)
+        requires
+            old(self).inv(),
+            old(self).pos < old(self).input@.len(),
+        ensures
+            final(self).inv(),
+            final(self).input@ == old(self).input@,
+            match emitted {
+                Some(m) => m >= MIN_MATCH_LEN && final(self).pos == old(self).pos + m,
+                None => final(self).pos == old(self).pos,
+            },
+    {
+        if distance == 0 || distance > MAX_DISTANCE || distance > self.pos {
+            return None;
+        }
+        let rem = proved_sub(self.input.len(), self.pos);
+        let limit0 = if max_len < MAX_MATCH_LEN {
+            max_len
+        } else {
+            MAX_MATCH_LEN
+        };
+        let limit = if limit0 < rem { limit0 } else { rem };
+        if limit < MIN_MATCH_LEN {
+            return None;
+        }
+
+        let src_start = proved_sub(self.pos, distance);
+        let mut matched: usize = 0;
+        let mut diverged = false;
+
+        // Fast 8-byte unaligned word comparison loop (1 `mov` per slice, zero bounds checks).
+        while proved_add(matched, 8) <= limit
+            invariant
+                0 <= matched <= limit,
+                limit <= MAX_MATCH_LEN,
+                1 <= distance <= self.pos,
+                src_start == self.pos - distance,
+                src_start < self.pos,
+                self.pos + limit <= self.input@.len(),
+                self.input@.len() <= usize::MAX / 2,
+                forall|m: int| 0 <= m < matched
+                    ==> self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int],
+            decreases limit - matched,
+        {
+            let a = slice_read_u64_le_unchecked(self.input, proved_add(src_start, matched));
+            let b = slice_read_u64_le_unchecked(self.input, proved_add(self.pos, matched));
+            let ghost s1 = self.input@.subrange((src_start + matched) as int, (src_start + matched + 8) as int);
+            let ghost s2 = self.input@.subrange((self.pos + matched) as int, (self.pos + matched + 8) as int);
+            let diff = a ^ b;
+            if diff == 0 {
+                proof {
+                    lemma_u64_le_eq_bytes(s1, s2);
+                    assert forall|m: int| 0 <= m < matched + 8
+                        implies self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int]
+                    by {
+                        if m >= matched {
+                            let j = m - matched;
+                            assert(s1[j] == self.input@[(src_start + m) as int]);
+                            assert(s2[j] == self.input@[(self.pos + m) as int]);
+                        }
+                    };
+                }
+                matched = proved_add(matched, 8);
+            } else {
+                let tz: u32 = diff.trailing_zeros();
+                proof {
+                    lemma_u64_le_xor_prefix_eq(s1, s2);
+                }
+                let eq_bytes: usize = proved_u32_to_usize(tz / 8);
+                proof {
+                    assert forall|m: int| 0 <= m < matched + eq_bytes
+                        implies self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int]
+                    by {
+                        if m >= matched {
+                            let j = m - matched;
+                            assert(s1[j] == self.input@[(src_start + m) as int]);
+                            assert(s2[j] == self.input@[(self.pos + m) as int]);
+                        }
+                    };
+                }
+                matched = proved_add(matched, eq_bytes);
+                diverged = true;
+                break;
+            }
+        }
+
+        if !diverged {
+            while matched < limit
+                invariant
+                    0 <= matched <= limit,
+                    limit <= MAX_MATCH_LEN,
+                    1 <= distance <= self.pos,
+                    src_start == self.pos - distance,
+                    src_start < self.pos,
+                    self.pos + limit <= self.input@.len(),
+                    self.input@.len() <= usize::MAX / 2,
+                    forall|m: int| 0 <= m < matched
+                        ==> self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int],
+                decreases limit - matched,
+            {
+                let x = *slice_get_unchecked(self.input, proved_add(src_start, matched));
+                let y = *slice_get_unchecked(self.input, proved_add(self.pos, matched));
+                if x != y {
+                    break;
+                }
+                matched = proved_add(matched, 1);
+            }
+        }
+
+        if matched < MIN_MATCH_LEN {
+            return None;
+        }
+
+        self.flush_literals();
+
+        let len_code: u8 = proved_usize_to_u8(proved_sub(matched, MIN_MATCH_LEN));
+        let tag: u8 = 0x80u8 | len_code;
+        let dist_code: u8 = proved_usize_to_u8(proved_sub(distance, 1));
+
+        let ghost prefix = self.out@;
+        let ghost mid = self.input@.subrange(0, self.pos as int);
+        self.out.push2_unchecked(tag, dist_code);
+
+        proof {
+            lemma_decode_spec_append_match(
+                prefix,
+                mid,
+                distance as nat,
+                matched as nat,
+                tag,
+                dist_code,
+                self.input@.len(),
+            );
+            lemma_match_equals_copy_back(
+                self.input@,
+                self.pos as nat,
+                distance as nat,
+                matched as nat,
+            );
+        }
+
+        self.pos = proved_add(self.pos, matched);
+        self.pending_start = self.pos;
+        Some(matched)
+    }
+
+    fn finish(mut self) -> (out: Vec<u8>)
+        requires
+            self.inv(),
+            self.pos == self.input@.len(),
+        ensures
+            decode_spec(out@, self.input@.len()) == Ok(self.input@),
+            out@.len() <= 2 * self.input@.len(),
+            out@.len() == 0 <==> self.input@.len() == 0,
+    {
+        self.flush_literals();
+        assert(self.input@.subrange(0, self.input@.len() as int) =~= self.input@);
+        self.out.into_vec()
+    }
+}
+
+/// Extreme-throughput L3+ Verus-proved zero-check encoder.
+///
+/// Proves exact lossless round-trip equivalence (`decode_spec(out@, input@.len()) == Ok(input@)`)
+/// while retaining `unsafe_code = "forbid"` in this kernel crate and eliminating:
+/// - Every `Vec` capacity check and reallocation branch via tight proved pre-allocation
+///   (`ProvedBuf<u8>` with exact upper bound `len + len/128 + 1`).
+/// - Every bounds check on `input` and the 256-entry hash table.
+/// - Every slice-construction and `try_from` check on 32-bit hash loads and 64-bit match comparisons.
+pub fn encode_zero_check(input: &[u8]) -> (out: Vec<u8>)
+    ensures
+        decode_spec(out@, input@.len()) == Ok(input@),
+        out@.len() <= 2 * input@.len(),
+        out@.len() == 0 <==> input@.len() == 0,
+{
+    if input.is_empty() {
+        assert(input@ =~= Seq::<u8>::empty());
+        return Vec::new();
+    }
+    if input.len() > usize::MAX / 2 {
+        return encode_verified(input);
+    }
+
+    let mut heuristic = HashWindowHeuristic::new();
+    let mut emitter = ZeroCheckEmitter::new(input);
+
+    while emitter.pos < input.len()
+        invariant
+            emitter.inv(),
+            emitter.input@ == input@,
+        decreases input@.len() - emitter.pos,
+    {
+        let cur_pos = emitter.pos;
+        let prop = heuristic.propose_and_record_zero_check(input, cur_pos);
+        let emitted = match prop {
+            Some((dist, max_len)) => emitter.try_emit_match(dist, max_len),
+            None => None,
+        };
+
+        if let Some(_matched_len) = emitted {
+            let next_pos = proved_add(cur_pos, 1);
+            if next_pos < emitter.pos {
+                let _: Option<(usize, usize)> =
+                    heuristic.propose_and_record_zero_check(input, next_pos);
+            }
+        } else {
+            emitter.emit_literal();
+        }
+    }
+
+    emitter.finish()
+}
+
+/// Composed end-to-end zero-check round-trip theorem:
+/// follows purely from the verified contracts of [`encode_zero_check`] and [`decode_zero_check`].
+pub fn round_trip_zero_check(input: &[u8]) -> (res: Result<Vec<u8>, DecodeError>)
+    ensures
+        spec_result_view(res) == Ok(input@),
+{
+    let encoded = encode_zero_check(input);
+    decode_zero_check(encoded.as_slice(), input.len())
 }
 
 } // verus!

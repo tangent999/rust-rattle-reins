@@ -49,6 +49,7 @@ const TMPL_CLIPPY_TOML: &str = include_str!("../templates/clippy.toml");
 const TMPL_AGENTS_MD: &str = include_str!("../templates/AGENTS.md");
 const TMPL_CLAUDE_MD: &str = include_str!("../templates/CLAUDE.md");
 const TMPL_SKILL_MD: &str = include_str!("../templates/SKILL.md");
+const TMPL_L0_L3_SETUP_MD: &str = include_str!("../templates/l0-l3-setup-and-zero-check.md");
 const TMPL_WORKFLOW_MD: &str = include_str!("../templates/workflow.md");
 const TMPL_LINT_CHEATSHEET_MD: &str = include_str!("../templates/lint-cheatsheet.md");
 
@@ -315,6 +316,9 @@ require_pub_fn_specs = true
 min_verified_coverage = 100.0
 forbid_trusted_in_non_spec = true
 check_api_safety = true
+# Relax ONLY Verus-proved indexing_slicing + arithmetic_side_effects in L3 crates.
+# Keep `allow_proved_unsafe = false` (unsafe_code = \"forbid\") and use `reins-proved-ops`
+# inside `verus! { ... }` for L3+ Rattle-grade zero-bounds-check speed (`P3-G`).
 allow_proved_indexing_arithmetic = false
 allow_proved_unsafe = false
 also_require_kani = false
@@ -352,6 +356,13 @@ also_require_kani = false
         &ws.root,
         "skills/rust-rattle-reins/SKILL.md",
         TMPL_SKILL_MD,
+        opts.dry_run,
+        opts.force,
+    )?;
+    write_template_file(
+        &ws.root,
+        "skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md",
+        TMPL_L0_L3_SETUP_MD,
         opts.dry_run,
         opts.force,
     )?;
@@ -491,7 +502,7 @@ fn run(opts: &Options) -> Result<(), String> {
         "audit" => {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
-            run_source_audit(&ws.root, &cfg)?;
+            run_source_audit(&ws, &cfg)?;
             run_manifest_and_config_guard(&ws, &cfg)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;
@@ -526,7 +537,7 @@ fn run(opts: &Options) -> Result<(), String> {
         }
         "verus" => {
             let cfg = ReinsConfig::load(&ws)?;
-            run_source_audit(&ws.root, &cfg)?;
+            run_source_audit(&ws, &cfg)?;
             run_manifest_and_config_guard(&ws, &cfg)?;
             run_l3_verus_coverage_audit(&ws, &cfg)?;
             run_verus_verification(&ws, &cfg)?;
@@ -536,7 +547,7 @@ fn run(opts: &Options) -> Result<(), String> {
         "verify" => {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
-            run_source_audit(&ws.root, &cfg)?;
+            run_source_audit(&ws, &cfg)?;
             run_manifest_and_config_guard(&ws, &cfg)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;

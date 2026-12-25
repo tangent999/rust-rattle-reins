@@ -9,6 +9,7 @@ description = "Release regression test suite for rust-rattle-reins."
 [dependencies]
 reins-contracts = { path = "../../crates/reins-contracts" }
 reins-demo = { path = "../../crates/reins-demo" }
+reins-verus-kernel = { path = "../../crates/reins-verus-kernel" }
 
 [lints]
 workspace = true

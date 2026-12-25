@@ -23,13 +23,26 @@
 //!   `#[kani::should_panic]` on proof harnesses.
 //! - **P2-D (Out-of-tree module smuggling)**: Blocks `#[path = "..."]` pointing to
 //!   parent (`..`) or absolute paths outside audited `scan_dirs`.
+//!
+//! Phase 3 (L3 / Verus) adversarial anti-cheating guarantees:
+//! - **P3-A (Verus-only code divergence)**: Blocks `#[cfg(verus_only)]` /
+//!   `#[cfg(not(verus_only))]` everywhere in governed `src/` EXCEPT on `use`
+//!   imports and allow-listed non-cheating verifier config attributes; blocks
+//!   `#[cfg(verus_keep_ghost*)]` / `#[cfg(verus_verify_core)]` unconditionally.
+//! - **P3-B (Proof holes, unchecked axioms & `#[verus::trusted]` smuggling)**:
+//!   Inside `verus! { ... }` and governed non-`spec_*` `src/`, blocks
+//!   `assume(...)`, `admit()`, `axiom fn`, `assume_specification`,
+//!   `#[verifier::external_body]`, `#[verifier::external]`,
+//!   `#[verifier::external_fn_specification]`, `#[verifier::assume_*]`,
+//!   `#[verifier::exec_allows_no_decreases_clause]`, and `#[verus::trusted]`
+//!   (which would otherwise carve out holes under Verus `--no-cheating`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
-use syn::{Attribute, Expr, ExprCall, ImplItemFn, ItemFn, ItemMod, Lit, Macro, Meta};
+use syn::{Attribute, Expr, ExprCall, ImplItemFn, ItemFn, ItemMod, ItemUse, Lit, Macro, Meta};
 
 use crate::config::{ReinsConfig, normalize_rel_path, normalize_slashes};
 
@@ -60,7 +73,7 @@ pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(),
 /// Runs the AST-based anti-cheating source audit across all governed Rust files.
 pub(crate) fn run_source_audit(root: &Path, cfg: &ReinsConfig) -> Result<(), String> {
     println!(
-        "[reins 1/6] Auditing governed Rust AST ({}) for L0/L2 bypass attempts...",
+        "[reins 1/6] Auditing governed Rust AST ({}) for L0/L2/L3 bypass attempts...",
         cfg.scan_dirs.join(", ")
     );
 
@@ -83,7 +96,13 @@ pub(crate) fn run_source_audit(root: &Path, cfg: &ReinsConfig) -> Result<(), Str
         let content = fs::read_to_string(path)
             .map_err(|err| format!("Failed to read `{}`: {err}", path.display()))?;
         let rel = normalize_rel_path(root, path).unwrap_or_else(|| path.display().to_string());
-        let file_violations = audit_rust_source(&rel, &content)?;
+        let is_spec_file = cfg.is_spec_rs_file(&rel);
+        let file_violations = audit_rust_source_with_options(
+            &rel,
+            &content,
+            is_spec_file,
+            cfg.l3.forbid_trusted_in_non_spec,
+        )?;
         violations.extend(file_violations);
     }
 
@@ -104,7 +123,23 @@ pub(crate) fn run_source_audit(root: &Path, cfg: &ReinsConfig) -> Result<(), Str
 
 /// Parses and audits a single Rust source file, returning all violations found.
 /// Fail-closed if the file is not valid Rust syntax.
+#[cfg(test)]
 pub(crate) fn audit_rust_source(rel_path: &str, content: &str) -> Result<Vec<String>, String> {
+    let norm = normalize_slashes(rel_path);
+    let is_spec_file = Path::new(&norm)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|f| f.starts_with("spec_") && f.ends_with(".rs"));
+    audit_rust_source_with_options(rel_path, content, is_spec_file, true)
+}
+
+/// Parses and audits a single Rust source file with explicit spec/L3 context.
+pub(crate) fn audit_rust_source_with_options(
+    rel_path: &str,
+    content: &str,
+    is_spec_file: bool,
+    forbid_trusted_in_non_spec: bool,
+) -> Result<Vec<String>, String> {
     let syntax_tree = syn::parse_file(content).map_err(|err| {
         format!("Failed to parse `{rel_path}` as valid Rust (fail-closed): {err}")
     })?;
@@ -118,9 +153,12 @@ pub(crate) fn audit_rust_source(rel_path: &str, content: &str) -> Result<Vec<Str
         rel_path,
         in_test_file,
         in_contracts_crate,
+        is_spec_file,
+        forbid_trusted_in_non_spec,
         in_test_or_kani_mod_depth: 0,
         in_kani_harness_fn_depth: 0,
         allow_cfg_kani_on_current_item: false,
+        allow_cfg_verus_only_on_current_item: false,
         violations: Vec::new(),
     };
     visitor.visit_file(&syntax_tree);
@@ -140,9 +178,12 @@ struct AuditVisitor<'a> {
     rel_path: &'a str,
     in_test_file: bool,
     in_contracts_crate: bool,
+    is_spec_file: bool,
+    forbid_trusted_in_non_spec: bool,
     in_test_or_kani_mod_depth: usize,
     in_kani_harness_fn_depth: usize,
     allow_cfg_kani_on_current_item: bool,
+    allow_cfg_verus_only_on_current_item: bool,
     violations: Vec<String>,
 }
 
@@ -152,6 +193,99 @@ impl AuditVisitor<'_> {
             || self.in_contracts_crate
             || self.in_test_or_kani_mod_depth > 0
             || self.in_kani_harness_fn_depth > 0
+    }
+
+    fn in_verus_governed_src(&self) -> bool {
+        !self.in_test_file && !self.in_contracts_crate && self.in_test_or_kani_mod_depth == 0
+    }
+
+    fn check_verus_forbidden_attr(
+        &mut self,
+        line: usize,
+        ident: &str,
+        tokens: &[TokenTree],
+        context: &str,
+    ) {
+        if !self.in_verus_governed_src() {
+            return;
+        }
+        match ident {
+            "external_body"
+            | "external_fn_specification"
+            | "external_trait_specification"
+            | "assume_termination"
+            | "assume_external_impl"
+            | "assume_compatibility_with_trait_spec"
+            | "assume_unsupported_attributes"
+            | "exec_allows_no_decreases_clause" => {
+                self.push_violation(
+                    line,
+                    &format!(
+                        "forbidden Verus escape hatch `#[verifier::{ident}]`{context} (P3-B) -> \
+                         Prove the implementation instead of introducing unchecked verification holes."
+                    ),
+                );
+            }
+            "external" if path_contains_ident(tokens, "verifier") => {
+                self.push_violation(
+                    line,
+                    &format!(
+                        "forbidden `#[verifier::external]`{context} (P3-B) -> \
+                         Do not exempt governed L3 items from Verus verification."
+                    ),
+                );
+            }
+            "trusted"
+                if path_contains_ident(tokens, "verus")
+                    && self.forbid_trusted_in_non_spec
+                    && !self.is_spec_file =>
+            {
+                self.push_violation(
+                    line,
+                    &format!(
+                        "forbidden `#[verus::trusted]`{context} in non-spec `src/` (P3-B) -> \
+                         `#[verus::trusted]` bypasses Verus `--no-cheating` and is disallowed in governed implementations."
+                    ),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn check_verus_cfg_predicate(
+        &mut self,
+        line: usize,
+        inner: &[TokenTree],
+        context: &str,
+        allow_verus_only_use: bool,
+    ) {
+        if !self.in_verus_governed_src() {
+            return;
+        }
+        for forbidden_cfg in [
+            "verus_keep_ghost",
+            "verus_keep_ghost_body",
+            "verus_verify_core",
+        ] {
+            if predicate_mentions_ident(inner, forbidden_cfg) {
+                self.push_violation(
+                    line,
+                    &format!(
+                        "forbidden `#[cfg(...{forbidden_cfg}...)]` in governed `src/`{context} (P3-A) -> \
+                         Do not branch executable code on internal Verus ghost flags."
+                    ),
+                );
+            }
+        }
+        if predicate_mentions_ident(inner, "verus_only") && !allow_verus_only_use {
+            self.push_violation(
+                line,
+                &format!(
+                    "forbidden `#[cfg(...verus_only...)]` on non-`use` item in governed `src/`{context} (P3-A) -> \
+                     `#[cfg(verus_only)]` is permitted ONLY on ghost `use` imports to prevent verification-vs-runtime divergence."
+                ),
+            );
+        }
     }
 
     fn push_violation(&mut self, line: usize, detail: &str) {
@@ -179,7 +313,13 @@ impl AuditVisitor<'_> {
         }
     }
 
-    fn inspect_attr_tokens(&mut self, line: usize, tokens: &[TokenTree], via_cfg_attr: bool) {
+    fn inspect_attr_tokens(
+        &mut self,
+        line: usize,
+        tokens: &[TokenTree],
+        via_cfg_attr: bool,
+        allow_verus_only_use: bool,
+    ) {
         let Some((ident, rest)) = extract_leading_path_last_ident(tokens) else {
             return;
         };
@@ -189,6 +329,8 @@ impl AuditVisitor<'_> {
         } else {
             ""
         };
+
+        self.check_verus_forbidden_attr(line, ident.as_str(), tokens, context);
 
         match ident.as_str() {
             "allow" => {
@@ -250,6 +392,7 @@ impl AuditVisitor<'_> {
                             ),
                         );
                     }
+                    self.check_verus_cfg_predicate(line, &inner, context, allow_verus_only_use);
                 }
             }
             "cfg_attr" => {
@@ -298,14 +441,58 @@ impl AuditVisitor<'_> {
             }
         }
 
+        if self.in_verus_governed_src() {
+            for forbidden_cfg in [
+                "verus_keep_ghost",
+                "verus_keep_ghost_body",
+                "verus_verify_core",
+            ] {
+                if predicate_mentions_ident(predicate, forbidden_cfg) {
+                    self.push_violation(
+                        line,
+                        &format!(
+                            "forbidden `#[cfg_attr(...{forbidden_cfg}..., ...)]` in governed `src/` (P3-A)"
+                        ),
+                    );
+                }
+            }
+            if predicate_mentions_ident(predicate, "verus_only") {
+                let all_safe_verus_opts = attrs.iter().all(|nested| {
+                    extract_leading_path_last_ident(nested).is_some_and(|(id, _)| {
+                        matches!(
+                            id.as_str(),
+                            "loop_isolation"
+                                | "rlimit"
+                                | "spinoff_prover"
+                                | "nonlinear"
+                                | "bit_vector"
+                                | "inline"
+                                | "opaque"
+                                | "auto_spec"
+                                | "trigger"
+                                | "reject_recursive_types"
+                                | "accept_recursive_types"
+                        )
+                    })
+                });
+                if !all_safe_verus_opts {
+                    self.push_violation(
+                        line,
+                        "forbidden `#[cfg_attr(...verus_only..., ...)]` in governed `src/` (P3-A) -> \
+                         Only safe verifier tuning attributes (e.g. `verifier::loop_isolation`) are permitted under `verus_only`.",
+                    );
+                }
+            }
+        }
+
         for nested_attr in attrs {
             if !nested_attr.is_empty() {
-                self.inspect_attr_tokens(line, nested_attr, true);
+                self.inspect_attr_tokens(line, nested_attr, true, false);
             }
         }
     }
 
-    fn scan_token_stream(&mut self, stream: TokenStream) {
+    fn scan_token_stream(&mut self, stream: TokenStream, in_verus_macro: bool) {
         let tokens: Vec<TokenTree> = stream.into_iter().collect();
         let mut idx: usize = 0;
 
@@ -314,10 +501,10 @@ impl AuditVisitor<'_> {
                 TokenTree::Punct(p) if p.as_char() == '#' => {
                     let line = p.span().start().line;
                     // Match `#[...]` or `#![...]`.
-                    let group_opt = match tokens.get(idx.saturating_add(1)) {
+                    let (group_opt, is_inner_attr) = match tokens.get(idx.saturating_add(1)) {
                         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => {
                             idx = idx.saturating_add(1);
-                            Some(g)
+                            (Some(g), false)
                         }
                         Some(TokenTree::Punct(bang)) if bang.as_char() == '!' => {
                             match tokens.get(idx.saturating_add(2)) {
@@ -325,17 +512,19 @@ impl AuditVisitor<'_> {
                                     if g.delimiter() == Delimiter::Bracket =>
                                 {
                                     idx = idx.saturating_add(2);
-                                    Some(g)
+                                    (Some(g), true)
                                 }
-                                _ => None,
+                                _ => (None, false),
                             }
                         }
-                        _ => None,
+                        _ => (None, false),
                     };
 
                     if let Some(group) = group_opt {
                         let inner: Vec<TokenTree> = group.stream().into_iter().collect();
-                        self.inspect_attr_tokens(line, &inner, false);
+                        let allow_verus_use = !is_inner_attr
+                            && next_item_after_attrs_is_use(&tokens, idx.saturating_add(1));
+                        self.inspect_attr_tokens(line, &inner, false, allow_verus_use);
                     }
                 }
                 TokenTree::Ident(ident) => {
@@ -369,9 +558,56 @@ impl AuditVisitor<'_> {
                              Never assume preconditions inside callee bodies; use `#[reins::requires(...)]`.",
                         );
                     }
+                    // Phase 3 (P3-B): Detect Verus proof holes & unchecked axioms inside `verus! { ... }`.
+                    if in_verus_macro && self.in_verus_governed_src() {
+                        let prev_is_dot_or_fn = idx
+                            .checked_sub(1)
+                            .and_then(|p| tokens.get(p))
+                            .is_some_and(|prev| {
+                                matches!(prev, TokenTree::Punct(p) if p.as_char() == '.')
+                                    || matches!(prev, TokenTree::Ident(id) if id == "fn")
+                            });
+                        if (name == "assume" || name == "admit")
+                            && !prev_is_dot_or_fn
+                            && matches!(
+                                tokens.get(idx.saturating_add(1)),
+                                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+                            )
+                        {
+                            let line = ident.span().start().line;
+                            self.push_violation(
+                                line,
+                                &format!(
+                                    "forbidden Verus `{name}(...)` proof hole in governed `src/` (P3-B) -> \
+                                     Complete the proof with lemmas/invariants instead of assuming/admitting goals."
+                                ),
+                            );
+                        }
+                        if name == "axiom"
+                            && matches!(
+                                tokens.get(idx.saturating_add(1)),
+                                Some(TokenTree::Ident(next_id)) if next_id == "fn"
+                            )
+                        {
+                            let line = ident.span().start().line;
+                            self.push_violation(
+                                line,
+                                "forbidden Verus `axiom fn` in governed `src/` (P3-B) -> \
+                                 Unproven axioms invalidate deductive verification soundness.",
+                            );
+                        }
+                        if name == "assume_specification" {
+                            let line = ident.span().start().line;
+                            self.push_violation(
+                                line,
+                                "forbidden Verus `assume_specification` in governed `src/` (P3-B) -> \
+                                 Do not introduce unchecked external specifications in governed code.",
+                            );
+                        }
+                    }
                 }
                 TokenTree::Group(group) => {
-                    self.scan_token_stream(group.stream());
+                    self.scan_token_stream(group.stream(), in_verus_macro);
                 }
                 _ => {}
             }
@@ -381,6 +617,16 @@ impl AuditVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for AuditVisitor<'_> {
+    fn visit_item_use(&mut self, node: &'ast ItemUse) {
+        let prev = self.allow_cfg_verus_only_on_current_item;
+        self.allow_cfg_verus_only_on_current_item = true;
+        for attr in &node.attrs {
+            self.visit_attribute(attr);
+        }
+        self.allow_cfg_verus_only_on_current_item = prev;
+        visit::visit_use_tree(self, &node.tree);
+    }
+
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
         let is_test_or_kani_mod =
             has_cfg_with_ident(&node.attrs, "test") || has_cfg_with_ident(&node.attrs, "kani");
@@ -499,6 +745,8 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
         let line = attr.pound_token.span.start().line;
         if let Some(last_seg) = attr.path().segments.last() {
             let name = last_seg.ident.to_string();
+            let path_tokens: Vec<TokenTree> = quote_path_idents(attr.path());
+            self.check_verus_forbidden_attr(line, name.as_str(), &path_tokens, "");
             match name.as_str() {
                 "allow" => {
                     self.push_violation(
@@ -549,6 +797,12 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
                                  Do not diverge behavior under Kani; use `#[reins::requires]`/`#[reins::ensures]` or place harnesses in `#[cfg(kani)] mod` / `tests/`.",
                             );
                         }
+                        self.check_verus_cfg_predicate(
+                            line,
+                            &inner,
+                            "",
+                            self.allow_cfg_verus_only_on_current_item,
+                        );
                     }
                 }
                 "cfg_attr" => {
@@ -564,8 +818,12 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
         let line = mac.bang_token.span.start().line;
+        let mut is_verus_macro = false;
         if let Some(last_seg) = mac.path.segments.last() {
             let name = last_seg.ident.to_string();
+            if matches!(name.as_str(), "verus" | "verus_") {
+                is_verus_macro = true;
+            }
             match name.as_str() {
                 "todo" => {
                     self.push_violation(
@@ -590,9 +848,58 @@ impl<'ast> Visit<'ast> for AuditVisitor<'_> {
         }
 
         // Also scan tokens inside macro definitions / invocations (prevents smuggling
-        // `#[ignore]`, `todo!()`, or `kani::assume` inside `macro_rules!`).
-        self.scan_token_stream(mac.tokens.clone());
+        // `#[ignore]`, `todo!()`, `kani::assume`, or Verus `assume`/`admit`/`#[verus::trusted]`
+        // inside `macro_rules!` or `verus! { ... }`).
+        self.scan_token_stream(mac.tokens.clone(), is_verus_macro);
         visit::visit_macro(self, mac);
+    }
+}
+
+fn quote_path_idents(path: &syn::Path) -> Vec<TokenTree> {
+    let mut out = Vec::new();
+    for (idx, seg) in path.segments.iter().enumerate() {
+        if idx > 0 {
+            out.push(TokenTree::Punct(proc_macro2::Punct::new(
+                ':',
+                proc_macro2::Spacing::Joint,
+            )));
+            out.push(TokenTree::Punct(proc_macro2::Punct::new(
+                ':',
+                proc_macro2::Spacing::Alone,
+            )));
+        }
+        out.push(TokenTree::Ident(seg.ident.clone()));
+    }
+    out
+}
+
+/// Checks whether the item immediately following one or more `#[...]` attributes
+/// inside a macro token stream (like `verus! { ... }`) is a `use` import.
+fn next_item_after_attrs_is_use(tokens: &[TokenTree], mut idx: usize) -> bool {
+    loop {
+        match tokens.get(idx) {
+            Some(TokenTree::Punct(p)) if p.as_char() == '#' => {
+                if matches!(
+                    tokens.get(idx.saturating_add(1)),
+                    Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket
+                ) {
+                    idx = idx.saturating_add(2);
+                    continue;
+                }
+                return false;
+            }
+            Some(TokenTree::Ident(id)) if id == "pub" => {
+                idx = idx.saturating_add(1);
+                if matches!(
+                    tokens.get(idx),
+                    Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+                ) {
+                    idx = idx.saturating_add(1);
+                }
+            }
+            Some(TokenTree::Ident(id)) => return id == "use",
+            _ => return false,
+        }
     }
 }
 
@@ -933,6 +1240,85 @@ mod tests {
         assert!(
             violations.is_empty(),
             "unexpected false positives: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn catches_phase3_verus_divergence_proof_holes_and_trusted_smuggling() {
+        let sneaky_verus = r#"
+            #[verus::trusted]
+            mod trusted_hole {}
+
+            verus! {
+                pub proof fn bad_proof() {
+                    assume(false);
+                    admit();
+                }
+
+                pub axiom fn sneaky_axiom();
+
+                #[verifier::external_body]
+                pub fn fake_verified() -> u8 {
+                    #[cfg(verus_only)]
+                    {
+                        return 0;
+                    }
+                    42
+                }
+            }
+        "#;
+
+        let violations =
+            audit_rust_source("crates/kernel/src/decode.rs", sneaky_verus).expect("valid Rust");
+        assert!(
+            violations.iter().any(|v| v.contains("P3-A")),
+            "expected verus_only divergence violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("assume(")),
+            "expected assume() violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("admit(")),
+            "expected admit() violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("axiom fn")),
+            "expected axiom fn violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("external_body")),
+            "expected external_body violation, got: {violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.contains("verus::trusted")),
+            "expected verus::trusted violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn allows_clean_verus_only_ghost_use_imports() {
+        let clean_verus = r#"
+            #[cfg(verus_only)]
+            use crate::spec_codec::decode_spec;
+
+            verus! {
+                #[cfg(verus_only)]
+                use crate::spec_codec::spec_copy_back;
+
+                pub fn ok_fn(x: u8) -> (r: u8)
+                    ensures r == x,
+                {
+                    x
+                }
+            }
+        "#;
+
+        let violations =
+            audit_rust_source("crates/kernel/src/decode.rs", clean_verus).expect("valid Rust");
+        assert!(
+            violations.is_empty(),
+            "unexpected false positives on clean verus_only use: {violations:?}"
         );
     }
 }

@@ -8,8 +8,11 @@ protected_file_prefix = "spec_"
 # - "L1": L0 + Plain Oracle / Bolero property tests + coverage & mutation gates
 # - "L2": L1 + Kani function contracts (`#[reins::requires]`/`#[reins::ensures]`)
 #         with 100% `pub fn` `#[kani::proof_for_contract]` coverage
+# - "L3": L1 + Verus unbounded deductive proofs (`verus!`, `--no-cheating`,
+#         `-V check-api-safety`) for small critical kernels
 [levels]
 reins-demo = "L2"
+reins-verus-kernel = "L3"
 
 [l1]
 min_line_coverage = 85.0
@@ -20,3 +23,12 @@ mutants_exclude_spec = true
 [l2]
 require_pub_fn_contracts = true
 min_contract_coverage = 100.0
+
+[l3]
+require_pub_fn_specs = true
+min_verified_coverage = 100.0
+forbid_trusted_in_non_spec = true
+check_api_safety = true
+allow_proved_indexing_arithmetic = true
+allow_proved_unsafe = false
+also_require_kani = false

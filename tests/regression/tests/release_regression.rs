@@ -6,6 +6,9 @@
 use reins_contracts::{BoundedUsize, NonEmptySlice, reins};
 use reins_demo::spec_oracle::DEFAULT_MAX_OUTPUT;
 use reins_demo::{DecodeError, FrameBuilder, Sealed, decode_fast, decode_oracle, encode_fast};
+use reins_verus_kernel::{
+    DecodeError as VerusDecodeError, decode_verified, encode_verified, round_trip_verified,
+};
 
 #[reins::requires(val < 100)]
 #[reins::ensures(|ret| *ret == val.saturating_add(1))]
@@ -26,6 +29,32 @@ fn golden_wire_format_compatibility() {
     assert_eq!(
         decode_fast(golden_stream, DEFAULT_MAX_OUTPUT).as_deref(),
         Ok(b"abcabc".as_slice())
+    );
+    assert_eq!(
+        decode_verified(golden_stream, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(b"abcabc".as_slice())
+    );
+}
+
+#[test]
+fn l3_verus_kernel_release_regression() {
+    let payload = b"verus-l3-unbounded-deductive-proof-verus-l3-unbounded-deductive-proof";
+    let encoded_l3 = encode_verified(payload);
+    assert_eq!(
+        decode_oracle(&encoded_l3, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(payload.as_slice())
+    );
+    assert_eq!(
+        decode_verified(&encoded_l3, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(payload.as_slice())
+    );
+    assert_eq!(
+        round_trip_verified(payload).as_deref(),
+        Ok(payload.as_slice())
+    );
+    assert_eq!(
+        decode_verified(&[0x80, 0x00], 16),
+        Err(VerusDecodeError::InvalidDistance)
     );
 }
 

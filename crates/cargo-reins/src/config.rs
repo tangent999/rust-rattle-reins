@@ -1,6 +1,6 @@
 //! Workspace discovery (via `cargo metadata`) and strict fail-closed `.reins.toml` loading,
-//! including Phase 2 per-crate Assurance Levels (`L0` / `L1` / `L2` / `L3`) and
-//! `[l1]` / `[l2]` gate thresholds.
+//! including tiered per-crate Assurance Levels (`L0` / `L1` / `L2` / `L3`) and
+//! `[l1]` / `[l2]` / `[l3]` gate thresholds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -26,7 +26,7 @@ pub(crate) enum AssuranceLevel {
     /// L1 + Kani native function contracts (`#[reins::requires]`/`#[reins::ensures]`)
     /// with per-`pub fn` `#[kani::proof_for_contract]` coverage enforcement.
     L2,
-    /// L2 + deductive proofs (Verus, planned for Phase 3).
+    /// L1 + Verus unbounded deductive proofs (`verus!`, `--no-cheating`, `-V check-api-safety`).
     L3,
 }
 
@@ -91,6 +91,32 @@ impl Default for L2Config {
     }
 }
 
+/// Verus deductive-verification rules and controlled lint policy for `L3` crates.
+#[derive(Debug, Clone)]
+pub(crate) struct L3Config {
+    pub(crate) require_pub_fn_specs: bool,
+    pub(crate) min_verified_coverage: f64,
+    pub(crate) forbid_trusted_in_non_spec: bool,
+    pub(crate) check_api_safety: bool,
+    pub(crate) allow_proved_indexing_arithmetic: bool,
+    pub(crate) allow_proved_unsafe: bool,
+    pub(crate) also_require_kani: bool,
+}
+
+impl Default for L3Config {
+    fn default() -> Self {
+        Self {
+            require_pub_fn_specs: true,
+            min_verified_coverage: 100.0,
+            forbid_trusted_in_non_spec: true,
+            check_api_safety: true,
+            allow_proved_indexing_arithmetic: false,
+            allow_proved_unsafe: false,
+            also_require_kani: false,
+        }
+    }
+}
+
 /// A single Cargo workspace member discovered via `cargo metadata`.
 #[derive(Debug, Clone)]
 pub(crate) struct MemberInfo {
@@ -123,6 +149,7 @@ pub(crate) struct ReinsConfig {
     pub(crate) levels: BTreeMap<String, AssuranceLevel>,
     pub(crate) l1: L1Config,
     pub(crate) l2: L2Config,
+    pub(crate) l3: L3Config,
 }
 
 /// Returns `true` if the OS `%TEMP%`/`$TMPDIR` is writable by the current process.
@@ -177,6 +204,16 @@ fn resolve_fallback_tmp_dir(dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Applies a fallback `TEMP`/`TMP` directory under `target/tmp` when OS temp
+/// is unwritable (e.g. Windows Low Mandatory Integrity Level sandboxes).
+pub(crate) fn apply_fallback_tmp_if_needed(cmd: &mut Command, root: &Path) {
+    if !os_temp_dir_is_writable()
+        && let Some(fallback_tmp) = resolve_fallback_tmp_dir(root)
+    {
+        cmd.env("TEMP", &fallback_tmp).env("TMP", &fallback_tmp);
+    }
+}
+
 /// Builds a `cargo` `Command` with all `RUSTFLAGS` injection vectors neutralized.
 ///
 /// Setting `CARGO_ENCODED_RUSTFLAGS=""` takes highest precedence in Cargo over
@@ -195,11 +232,7 @@ pub(crate) fn cargo_command(root: &Path) -> Command {
         }
     }
 
-    if !os_temp_dir_is_writable()
-        && let Some(fallback_tmp) = resolve_fallback_tmp_dir(root)
-    {
-        cmd.env("TEMP", &fallback_tmp).env("TMP", &fallback_tmp);
-    }
+    apply_fallback_tmp_if_needed(&mut cmd, root);
 
     cmd
 }
@@ -457,6 +490,7 @@ impl ReinsConfig {
         let mut levels: BTreeMap<String, AssuranceLevel> = BTreeMap::new();
         let mut l1 = L1Config::default();
         let mut l2 = L2Config::default();
+        let mut l3 = L3Config::default();
 
         let known_members: BTreeSet<&str> = ws.members.iter().map(|m| m.name.as_str()).collect();
 
@@ -534,11 +568,14 @@ impl ReinsConfig {
                     "l2" => {
                         l2 = parse_l2_table(value)?;
                     }
+                    "l3" => {
+                        l3 = parse_l3_table(value)?;
+                    }
                     unknown => {
                         return Err(format!(
                             "Unknown key `{unknown}` in `.reins.toml` (fail-closed). \
                              Supported keys: `scan_dirs`, `protected_paths`, `protected_file_prefix`, \
-                             `base_branch`, `levels`, `l1`, `l2`."
+                             `base_branch`, `levels`, `l1`, `l2`, `l3`."
                         ));
                     }
                 }
@@ -554,6 +591,7 @@ impl ReinsConfig {
             levels,
             l1,
             l2,
+            l3,
         })
     }
 
@@ -574,6 +612,30 @@ impl ReinsConfig {
         ws.members
             .iter()
             .filter(|m| self.level_for(&m.name) >= min_level)
+            .collect()
+    }
+
+    /// Returns workspace members subject to L2 Kani function-contract proofs.
+    ///
+    /// By default, `L3` (Verus unbounded deductive proofs) strictly supersedes
+    /// `L2` (Kani bounded proofs); `L3` crates are included here only when
+    /// `[l3].also_require_kani = true` is explicitly set.
+    pub(crate) fn crates_for_l2_kani<'a>(&self, ws: &'a WorkspaceInfo) -> Vec<&'a MemberInfo> {
+        ws.members
+            .iter()
+            .filter(|m| {
+                let lvl = self.level_for(&m.name);
+                lvl == AssuranceLevel::L2
+                    || (lvl == AssuranceLevel::L3 && self.l3.also_require_kani)
+            })
+            .collect()
+    }
+
+    /// Returns all workspace members declared at `L3` (Verus deductive verification).
+    pub(crate) fn crates_for_l3_verus<'a>(&self, ws: &'a WorkspaceInfo) -> Vec<&'a MemberInfo> {
+        ws.members
+            .iter()
+            .filter(|m| self.level_for(&m.name) == AssuranceLevel::L3)
             .collect()
     }
 
@@ -703,6 +765,75 @@ fn parse_l2_table(value: &TomlValue) -> Result<L2Config, String> {
     Ok(cfg)
 }
 
+fn parse_l3_table(value: &TomlValue) -> Result<L3Config, String> {
+    let Some(tbl) = value.as_table() else {
+        return Err(String::from("`.reins.toml` `[l3]` must be a TOML table"));
+    };
+    let mut cfg = L3Config::default();
+    for (k, v) in tbl {
+        match k.as_str() {
+            "require_pub_fn_specs" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l3].require_pub_fn_specs` must be a boolean",
+                    ));
+                };
+                cfg.require_pub_fn_specs = b;
+            }
+            "min_verified_coverage" => cfg.min_verified_coverage = parse_percentage("l3", k, v)?,
+            "forbid_trusted_in_non_spec" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l3].forbid_trusted_in_non_spec` must be a boolean",
+                    ));
+                };
+                cfg.forbid_trusted_in_non_spec = b;
+            }
+            "check_api_safety" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l3].check_api_safety` must be a boolean",
+                    ));
+                };
+                cfg.check_api_safety = b;
+            }
+            "allow_proved_indexing_arithmetic" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l3].allow_proved_indexing_arithmetic` must be a boolean",
+                    ));
+                };
+                cfg.allow_proved_indexing_arithmetic = b;
+            }
+            "allow_proved_unsafe" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l3].allow_proved_unsafe` must be a boolean",
+                    ));
+                };
+                cfg.allow_proved_unsafe = b;
+            }
+            "also_require_kani" => {
+                let Some(b) = v.as_bool() else {
+                    return Err(String::from(
+                        "`.reins.toml` `[l3].also_require_kani` must be a boolean",
+                    ));
+                };
+                cfg.also_require_kani = b;
+            }
+            unknown => {
+                return Err(format!(
+                    "Unknown key `{unknown}` in `.reins.toml` `[l3]` (fail-closed). \
+                     Supported keys: `require_pub_fn_specs`, `min_verified_coverage`, \
+                     `forbid_trusted_in_non_spec`, `check_api_safety`, \
+                     `allow_proved_indexing_arithmetic`, `allow_proved_unsafe`, `also_require_kani`."
+                ));
+            }
+        }
+    }
+    Ok(cfg)
+}
+
 fn parse_non_empty_string_array(key: &str, value: &TomlValue) -> Result<Vec<String>, String> {
     let Some(arr) = value.as_array() else {
         return Err(format!(
@@ -801,23 +932,33 @@ mod tests {
         let err = ReinsConfig::load(&ws).expect_err("malformed toml must fail");
         assert!(err.contains("Invalid TOML"));
 
-        // Valid Phase 2 config parses cleanly and preserves mandatory paths.
+        // Valid Phase 2/3 config parses cleanly and preserves mandatory paths.
         fs::write(
             tmp.join(".reins.toml"),
             "scan_dirs = [\n  \"src\",\n  \"tests\",\n]\n\
              protected_paths = [\n  \"docs/spec.md\",\n]\n\
-             [levels]\ndemo = \"L2\"\n\
+             [levels]\ndemo = \"L3\"\n\
              [l1]\nmin_line_coverage = 88.5\nmin_region_coverage = 82\nmin_mutation_score = 85.0\n\
-             [l2]\nrequire_pub_fn_contracts = true\nmin_contract_coverage = 100.0\n",
+             [l2]\nrequire_pub_fn_contracts = true\nmin_contract_coverage = 100.0\n\
+             [l3]\nrequire_pub_fn_specs = true\nmin_verified_coverage = 100.0\n\
+             forbid_trusted_in_non_spec = true\ncheck_api_safety = true\n\
+             allow_proved_indexing_arithmetic = true\nallow_proved_unsafe = false\n\
+             also_require_kani = false\n",
         )
         .expect("write valid multi-line toml");
-        let cfg = ReinsConfig::load(&ws).expect("valid Phase 2 toml should parse");
+        let cfg = ReinsConfig::load(&ws).expect("valid Phase 3 toml should parse");
         assert_eq!(cfg.scan_dirs, vec!["src", "tests"]);
-        assert_eq!(cfg.level_for("demo"), AssuranceLevel::L2);
+        assert_eq!(cfg.level_for("demo"), AssuranceLevel::L3);
         assert_eq!(cfg.level_for("unlisted"), AssuranceLevel::L0);
         assert!(cfg.l1.min_line_coverage > 88.0 && cfg.l1.min_line_coverage < 89.0);
         assert!(cfg.l1.min_region_coverage > 81.5 && cfg.l1.min_region_coverage < 82.5);
         assert!(cfg.l2.require_pub_fn_contracts);
+        assert!(cfg.l3.require_pub_fn_specs);
+        assert!(cfg.l3.allow_proved_indexing_arithmetic);
+        assert!(!cfg.l3.allow_proved_unsafe);
+        assert!(!cfg.l3.also_require_kani);
+        assert!(cfg.crates_for_l2_kani(&ws).is_empty());
+        assert_eq!(cfg.crates_for_l3_verus(&ws).len(), 1);
         assert!(cfg.is_protected_path("docs/spec.md"));
         assert!(cfg.is_protected_path("Cargo.toml"));
         assert!(cfg.is_protected_path("clippy.toml"));

@@ -1,4 +1,4 @@
-name: Reins CI (Cross-Platform L0 / L1 / L2)
+name: Reins CI (Cross-Platform L0 / L1 / L2 / L3)
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Run cross-platform AI governance & static L2 contract audit
+      - name: Run cross-platform AI governance & static L2/L3 contract audit
         run: cargo reins verify --ci
 
       - name: Summarize protected file changes vs base (for CODEOWNERS review)
@@ -87,6 +87,45 @@ jobs:
         with:
           args: "-Z function-contracts -Z stubbing -Z unstable-options --output-format terse -j 4 --package reins-demo --tests --cbmc-args --object-bits 11"
 
+  verus:
+    name: Verus L3 Deductive Proofs (Ubuntu)
+    runs-on: ubuntu-latest
+    env:
+      VERUS_VERSION: "0.2026.12.20.7c69201"
+      VERUS_ASSET: "verus-0.2026.12.20.7c69201-x86-linux.zip"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - name: Cache official Verus release binary
+        id: cache-verus
+        uses: actions/cache@v4
+        with:
+          path: ~/.verus/0.2026.12.20.7c69201
+          key: verus-x86-linux-0.2026.12.20.7c69201
+      - name: Download Verus release binary on cache miss
+        if: steps.cache-verus.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.verus/$VERUS_VERSION"
+          curl -fSL "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/$VERUS_ASSET" \
+            -o "/tmp/$VERUS_ASSET"
+          unzip -q -o "/tmp/$VERUS_ASSET" -d "$HOME/.verus/$VERUS_VERSION"
+          rm -f "/tmp/$VERUS_ASSET"
+      - name: Add Verus to PATH
+        shell: bash
+        run: |
+          verus_dir=$(find "$HOME/.verus/$VERUS_VERSION" -maxdepth 2 -name cargo-verus -exec dirname {} \; | head -n 1)
+          test -n "$verus_dir"
+          chmod +x "$verus_dir/cargo-verus" "$verus_dir/verus" "$verus_dir/rust_verify" "$verus_dir/z3"
+          echo "$verus_dir" >> "$GITHUB_PATH"
+      - name: Verify L0/L2/L3 static anti-cheating & Verus coverage
+        run: cargo reins audit --ci
+      - name: Run L3 Verus deductive proofs (`--no-cheating`)
+        run: cargo reins verus
+
   coverage:
     name: L1 Source Coverage Gate (Ubuntu)
     runs-on: ubuntu-latest
@@ -127,12 +166,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
-      - name: Run Miri on contracts and core codec/typestate suites
+      - name: Run Miri on contracts and core codec/typestate/Verus-kernel suites
         run: |
           cargo +nightly miri test --package reins-contracts
           cargo +nightly miri test --package reins-demo --test spec_equivalence round_trip_edge_cases
           cargo +nightly miri test --package reins-demo --test spec_equivalence decode_error_variants_are_exact
           cargo +nightly miri test --package reins-demo --test spec_equivalence typestate_frame_protocol_works
+          cargo +nightly miri test --package reins-verus-kernel --test spec_verus_equivalence verus_kernel_matches_oracle_on_all_error_and_copy_paths
 
   metrics:
     name: Benchmarks & Red-Team Suite (Ubuntu)
@@ -144,5 +184,5 @@ jobs:
           components: clippy, rustfmt
       - name: Pre-fetch workspace dependencies for offline red-team sandbox
         run: cargo fetch --locked
-      - name: Run live red-team bypass (22 attacks) & release throughput benchmarks
+      - name: Run live red-team bypass (27 attacks) & release throughput benchmarks
         run: cargo reins metrics

@@ -7,7 +7,7 @@
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_only)'] }
 
 [lints.clippy]
 unwrap_used = "forbid"

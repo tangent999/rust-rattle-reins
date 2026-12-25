@@ -1,0 +1,56 @@
+[package]
+name = "reins-verus-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Reference L3 Verus deductive-verification pilot kernel: unbounded mathematical proofs of LZ-style codec correctness, narrow-validator encoding, and round-trip theorem under --no-cheating."
+
+[dependencies]
+vstd = "0.0.0-2026-12-20-0236"
+
+[dev-dependencies]
+reins-demo = { path = "../reins-demo" }
+
+[package.metadata.verus]
+verify = true
+
+# L3 Verus-proved kernel lint policy:
+# Keeps all 28 mandatory `forbid` lints intact (zero `unsafe`, zero panics/unwrap,
+# zero `#[allow]`, zero silent error swallowing), relaxing ONLY `indexing_slicing`
+# and `arithmetic_side_effects` which Verus statically proves panic- and
+# overflow-free for ALL unbounded inputs under `--no-cheating`.
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "forbid"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_only)'] }
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+panic_in_result_fn = "forbid"
+unwrap_in_result = "forbid"
+unreachable = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+dbg_macro = "forbid"
+exit = "forbid"
+get_unwrap = "forbid"
+disallowed_methods = "forbid"
+string_slice = "forbid"
+cast_possible_truncation = "forbid"
+cast_sign_loss = "forbid"
+cast_possible_wrap = "forbid"
+cast_lossless = "forbid"
+fn_to_numeric_cast = "forbid"
+char_lit_as_u8 = "forbid"
+ptr_as_ptr = "forbid"
+let_underscore_must_use = "forbid"
+let_underscore_untyped = "forbid"
+mem_forget = "forbid"
+allow_attributes = "forbid"
+float_cmp = "forbid"
+large_stack_arrays = "forbid"

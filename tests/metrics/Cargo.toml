@@ -9,6 +9,7 @@ description = "Zero-token, reproducible quantitative benchmarks for rust-rattle-
 [dependencies]
 reins-contracts = { path = "../../crates/reins-contracts" }
 reins-demo = { path = "../../crates/reins-demo" }
+reins-verus-kernel = { path = "../../crates/reins-verus-kernel" }
 
 [lints]
 workspace = true

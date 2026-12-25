@@ -18,6 +18,7 @@ use reins_contracts::reins;
 use reins_demo::fast_codec::{decode_fast, encode_fast};
 use reins_demo::spec_oracle::{DEFAULT_MAX_OUTPUT, decode_oracle};
 use reins_metrics::SplitMix64;
+use reins_verus_kernel::{decode_verified, encode_verified};
 
 const DATASET_BYTES: usize = 2 * 1024 * 1024; // 2 MiB per workload
 
@@ -141,26 +142,31 @@ fn run() -> Result<(), String> {
         ),
     ];
 
-    println!("Part A: Plain Oracle vs. Reins Fast Codec (100% Safe Rust under ALL `forbid` lints)");
+    println!("Part A: Plain Oracle vs. L2 Fast Codec vs. L3 Verus-Proved Kernel (100% Safe Rust)");
     println!(
-        "{:<28} | {:>7} | {:>12} | {:>12} | {:>12} | {:>8}",
-        "Workload", "Ratio", "encode_fast", "decode_orac", "decode_fast", "Speedup"
+        "{:<28} | {:>7} | {:>11} | {:>11} | {:>11} | {:>11} | {:>7}",
+        "Workload", "Ratio", "encode_fast", "decode_orac", "decode_fast", "decode_L3", "L2/Orac"
     );
     println!(
-        "{:-<28}-+-{:-<7}-+-{:-<12}-+-{:-<12}-+-{:-<12}-+-{:-<8}",
-        "", "", "", "", "", ""
+        "{:-<28}-+-{:-<7}-+-{:-<11}-+-{:-<11}-+-{:-<11}-+-{:-<11}-+-{:-<7}",
+        "", "", "", "", "", "", ""
     );
 
     let iters: usize = 20;
 
     for (name, data) in workloads {
-        // Warmup + bit-exactness verification
+        // Warmup + bit-exactness verification across Oracle, L2 fast, and L3 Verus kernel
         let encoded = encode_fast(data);
+        let encoded_l3 = encode_verified(data);
         let dec_oracle = decode_oracle(&encoded, DEFAULT_MAX_OUTPUT)
             .map_err(|e| format!("Oracle decode failed on {name}: {e:?}"))?;
         let dec_fast = decode_fast(&encoded, DEFAULT_MAX_OUTPUT)
             .map_err(|e| format!("Fast decode failed on {name}: {e:?}"))?;
-        if dec_oracle != *data || dec_fast != *data {
+        let dec_l3 = decode_verified(&encoded, DEFAULT_MAX_OUTPUT)
+            .map_err(|e| format!("L3 Verus decode failed on {name}: {e:?}"))?;
+        let dec_l3_rt = decode_verified(&encoded_l3, DEFAULT_MAX_OUTPUT)
+            .map_err(|e| format!("L3 Verus round-trip failed on {name}: {e:?}"))?;
+        if dec_oracle != *data || dec_fast != *data || dec_l3 != *data || dec_l3_rt != *data {
             return Err(format!("Equivalence mismatch on workload {name}!"));
         }
 
@@ -182,7 +188,7 @@ fn run() -> Result<(), String> {
         }
         let oracle_secs = t1.elapsed().as_secs_f64();
 
-        // Time decode_fast
+        // Time decode_fast (L2)
         let t2 = Instant::now();
         for _ in 0..iters {
             let dec = decode_fast(black_box(&encoded), DEFAULT_MAX_OUTPUT);
@@ -192,9 +198,20 @@ fn run() -> Result<(), String> {
         }
         let fast_secs = t2.elapsed().as_secs_f64();
 
+        // Time decode_verified (L3 Verus-proved)
+        let t3 = Instant::now();
+        for _ in 0..iters {
+            let dec = decode_verified(black_box(&encoded), DEFAULT_MAX_OUTPUT);
+            if black_box(dec).is_err() {
+                return Err(format!("L3 Verus decode benchmark failed on {name}"));
+            }
+        }
+        let verus_secs = t3.elapsed().as_secs_f64();
+
         let enc_mbps = mib_per_sec(data.len(), iters, enc_secs);
         let oracle_mbps = mib_per_sec(data.len(), iters, oracle_secs);
         let fast_mbps = mib_per_sec(data.len(), iters, fast_secs);
+        let verus_mbps = mib_per_sec(data.len(), iters, verus_secs);
         let speedup = if oracle_mbps > 0.0 {
             fast_mbps / oracle_mbps
         } else {
@@ -203,8 +220,8 @@ fn run() -> Result<(), String> {
         let ratio = (encoded.len() as f64) / (data.len() as f64) * 100.0;
 
         println!(
-            "{:<28} | {:>6.1}% | {:>7.1} MB/s | {:>7.1} MB/s | {:>7.1} MB/s | {:>6.2}x",
-            name, ratio, enc_mbps, oracle_mbps, fast_mbps, speedup
+            "{:<28} | {:>6.1}% | {:>6.1} MB/s | {:>6.1} MB/s | {:>6.1} MB/s | {:>6.1} MB/s | {:>5.2}x",
+            name, ratio, enc_mbps, oracle_mbps, fast_mbps, verus_mbps, speedup
         );
     }
 

@@ -1,6 +1,6 @@
-//! Protected-file SHA-256 lockfile (`reins.lock`), test inventory enforcement
-//! (E2), Kani harness inventory enforcement (P2-C), and fail-closed Git tamper
-//! detection (`git status` + `--base` diff, E1).
+//! Protected-file SHA-256 lockfile (`reins.lock` v3), test inventory enforcement
+//! (E2), Kani harness inventory enforcement (P2-C), Verus item inventory enforcement
+//! (P3-C), and fail-closed Git tamper detection (`git status` + `--base` diff, E1).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -15,15 +15,17 @@ use crate::config::{
     ReinsConfig, WorkspaceInfo, cargo_command, normalize_rel_path, normalize_slashes,
 };
 use crate::verify_l2::collect_kani_harnesses;
+use crate::verify_l3::collect_verus_items;
 
 pub(crate) const LOCK_FILE_NAME: &str = "reins.lock";
-pub(crate) const LOCK_FILE_VERSION: i64 = 2;
+pub(crate) const LOCK_FILE_VERSION: i64 = 3;
 
 #[derive(Debug, Clone)]
 pub(crate) struct LockData {
     pub(crate) files: BTreeMap<String, String>,
     pub(crate) tests: Vec<String>,
     pub(crate) kani_harnesses: Vec<String>,
+    pub(crate) verus_items: Vec<String>,
 }
 
 /// Computes a cross-platform SHA-256 digest (`sha256:<hex>`).
@@ -176,12 +178,14 @@ pub(crate) fn collect_test_inventory(ws: &WorkspaceInfo) -> Result<Vec<String>, 
     Ok(all_tests)
 }
 
-/// Generates and writes `reins.lock` (v2: human-owned protected-file hash lock +
-/// baseline test inventory + baseline Kani proof harness inventory).
+/// Generates and writes `reins.lock` (v3: human-owned protected-file hash lock +
+/// baseline test inventory + baseline Kani proof harness inventory + baseline
+/// Verus L3 spec/exec/proof item inventory).
 pub(crate) fn write_lockfile(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<LockData, String> {
     let files = collect_protected_files(&ws.root, cfg)?;
     let tests = collect_test_inventory(ws)?;
     let kani_harnesses = collect_kani_harnesses(ws)?;
+    let verus_items = collect_verus_items(ws, cfg)?;
 
     let mut out = String::new();
     out.push_str("# Managed by `cargo reins lock`. Protected by `.github/CODEOWNERS`.\n");
@@ -217,6 +221,17 @@ pub(crate) fn write_lockfile(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<Lo
     }
     out.push_str("]\n");
 
+    out.push_str("\n[verus]\n");
+    writeln!(&mut out, "count = {}", verus_items.len())
+        .map_err(|err| format!("Failed to format lockfile verus count: {err}"))?;
+    out.push_str("items = [\n");
+    for item in &verus_items {
+        let escaped = toml_escape_string(item);
+        writeln!(&mut out, "    {escaped},")
+            .map_err(|err| format!("Failed to format lockfile verus entry: {err}"))?;
+    }
+    out.push_str("]\n");
+
     let lock_path = ws.root.join(LOCK_FILE_NAME);
     fs::write(&lock_path, out)
         .map_err(|err| format!("Failed to write `{}`: {err}", lock_path.display()))?;
@@ -225,6 +240,7 @@ pub(crate) fn write_lockfile(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<Lo
         files,
         tests,
         kani_harnesses,
+        verus_items,
     })
 }
 
@@ -233,7 +249,8 @@ fn toml_escape_string(s: &str) -> String {
 }
 
 /// Loads and validates `reins.lock` in strict fail-closed mode.
-/// Supports both `version = 1` (Phase 1, no `[kani]` section) and `version = 2` (Phase 2).
+/// Supports `version = 1` (Phase 1), `version = 2` (Phase 2, `[kani]`), and
+/// `version = 3` (Phase 3, `[kani]` + `[verus]`).
 pub(crate) fn load_lockfile(root: &Path) -> Result<LockData, String> {
     let lock_path = root.join(LOCK_FILE_NAME);
     if !lock_path.is_file() {
@@ -249,9 +266,9 @@ pub(crate) fn load_lockfile(root: &Path) -> Result<LockData, String> {
         .map_err(|err| format!("Invalid TOML in `{LOCK_FILE_NAME}` (fail-closed): {err}"))?;
 
     let version = table.get("version").and_then(TomlValue::as_integer);
-    if version != Some(1) && version != Some(LOCK_FILE_VERSION) {
+    if !matches!(version, Some(1 | 2 | LOCK_FILE_VERSION)) {
         return Err(format!(
-            "Unsupported or missing `version` in `{LOCK_FILE_NAME}` (expected `version = 1` or `version = {LOCK_FILE_VERSION}`)"
+            "Unsupported or missing `version` in `{LOCK_FILE_NAME}` (expected `version = 1`, `2`, or `{LOCK_FILE_VERSION}`)"
         ));
     }
 
@@ -304,11 +321,11 @@ pub(crate) fn load_lockfile(root: &Path) -> Result<LockData, String> {
         ));
     }
 
-    let kani_harnesses = if version == Some(LOCK_FILE_VERSION) {
+    let kani_harnesses = if matches!(version, Some(2 | LOCK_FILE_VERSION)) {
         let kani_tbl = table
             .get("kani")
             .and_then(TomlValue::as_table)
-            .ok_or_else(|| format!("`{LOCK_FILE_NAME}` v2 is missing `[kani]` table"))?;
+            .ok_or_else(|| format!("`{LOCK_FILE_NAME}` v2/v3 is missing `[kani]` table"))?;
         let recorded_kani = kani_tbl
             .get("count")
             .and_then(TomlValue::as_integer)
@@ -337,10 +354,44 @@ pub(crate) fn load_lockfile(root: &Path) -> Result<LockData, String> {
         Vec::new()
     };
 
+    let verus_items = if version == Some(LOCK_FILE_VERSION) {
+        let verus_tbl = table
+            .get("verus")
+            .and_then(TomlValue::as_table)
+            .ok_or_else(|| format!("`{LOCK_FILE_NAME}` v3 is missing `[verus]` table"))?;
+        let recorded_verus = verus_tbl
+            .get("count")
+            .and_then(TomlValue::as_integer)
+            .ok_or_else(|| format!("`{LOCK_FILE_NAME}` [verus] is missing integer `count`"))?;
+        let items_arr = verus_tbl
+            .get("items")
+            .and_then(TomlValue::as_array)
+            .ok_or_else(|| format!("`{LOCK_FILE_NAME}` [verus] is missing array `items`"))?;
+        let mut items = Vec::with_capacity(items_arr.len());
+        for item in items_arr {
+            let Some(v) = item.as_str() else {
+                return Err(format!(
+                    "`{LOCK_FILE_NAME}` [verus].items must contain only strings"
+                ));
+            };
+            items.push(String::from(v));
+        }
+        let expected_verus = i64::try_from(items.len()).unwrap_or(i64::MAX);
+        if recorded_verus != expected_verus {
+            return Err(format!(
+                "`{LOCK_FILE_NAME}` [verus].count ({recorded_verus}) does not match [verus].items length ({expected_verus})"
+            ));
+        }
+        items
+    } else {
+        Vec::new()
+    };
+
     Ok(LockData {
         files,
         tests,
         kani_harnesses,
+        verus_items,
     })
 }
 
@@ -472,6 +523,59 @@ pub(crate) fn verify_kani_inventory(ws: &WorkspaceInfo, lock: &LockData) -> Resu
         "  OK (Kani harness inventory intact: {} discovered >= {} locked)",
         current.len(),
         lock.kani_harnesses.len()
+    );
+    Ok(())
+}
+
+/// Verifies that no locked Verus `spec fn`, `proof fn`, or verified `pub fn`
+/// disappeared or was silently deleted from an L3 crate (P3-C).
+pub(crate) fn verify_verus_inventory(
+    ws: &WorkspaceInfo,
+    cfg: &ReinsConfig,
+    lock: &LockData,
+) -> Result<(), String> {
+    if lock.verus_items.is_empty() {
+        return Ok(());
+    }
+
+    let current = collect_verus_items(ws, cfg)?;
+    let mut current_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in &current {
+        let entry = current_counts.entry(item.as_str()).or_insert(0);
+        *entry = entry.saturating_add(1);
+    }
+
+    let mut locked_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in &lock.verus_items {
+        let entry = locked_counts.entry(item.as_str()).or_insert(0);
+        *entry = entry.saturating_add(1);
+    }
+
+    let mut missing = Vec::new();
+    for (item, &req_count) in &locked_counts {
+        let got_count = current_counts.get(item).copied().unwrap_or(0);
+        if got_count < req_count {
+            missing.push(format!(
+                "  - MISSING Verus item `{item}` (locked: {req_count}, current: {got_count})"
+            ));
+        }
+    }
+
+    if !missing.is_empty() || current.len() < lock.verus_items.len() {
+        return Err(format!(
+            "Verus L3 item inventory check FAILED (P3-C: locked {} item(s), discovered {}):\n{}\n\
+             AI agents must NOT delete or strip existing Verus specs, proof lemmas, or verified functions.\n\
+             If a human intentionally updated L3 items, run `cargo reins lock` with CODEOWNERS review.",
+            lock.verus_items.len(),
+            current.len(),
+            missing.join("\n")
+        ));
+    }
+
+    println!(
+        "  OK (Verus L3 inventory intact: {} discovered >= {} locked)",
+        current.len(),
+        lock.verus_items.len()
     );
     Ok(())
 }
@@ -646,6 +750,19 @@ mod tests {
         .expect("write v2");
         let v2 = load_lockfile(&tmp).expect("v2 lockfile must load");
         assert_eq!(v2.kani_harnesses.len(), 1);
+        assert!(v2.verus_items.is_empty());
+
+        // v3 with [kani] + [verus] sections.
+        fs::write(
+            tmp.join(LOCK_FILE_NAME),
+            "version = 3\n[files]\n[tests]\ncount = 0\nnames = []\n\
+             [kani]\ncount = 1\nharnesses = [\"demo::proof_for_contract::foo::verify_foo\"]\n\
+             [verus]\ncount = 2\nitems = [\"kernel::spec::decode_spec\", \"kernel::exec::decode_verified\"]\n",
+        )
+        .expect("write v3");
+        let v3 = load_lockfile(&tmp).expect("v3 lockfile must load");
+        assert_eq!(v3.kani_harnesses.len(), 1);
+        assert_eq!(v3.verus_items.len(), 2);
 
         fs::remove_dir_all(&tmp).expect("remove temp dir");
     }

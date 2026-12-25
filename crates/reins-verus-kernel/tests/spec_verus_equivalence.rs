@@ -10,7 +10,9 @@ use reins_demo::spec_oracle::{
     DEFAULT_MAX_OUTPUT as DEMO_MAX_OUTPUT, DecodeError as DemoDecodeError, decode_oracle,
 };
 use reins_verus_kernel::{
-    DEFAULT_MAX_OUTPUT, DecodeError, decode_verified, encode_verified, round_trip_verified,
+    DEFAULT_MAX_OUTPUT, DecodeError, VerifiedCsrMatrix, VerifiedIndexMap, VerifiedSortedVec,
+    decode_verified, decode_zero_check, encode_verified, encode_zero_check, round_trip_verified,
+    round_trip_zero_check,
 };
 
 struct SplitMix64 {
@@ -70,26 +72,44 @@ fn verus_kernel_round_trip_and_compression_edge_cases() {
 
     for &input in cases {
         let encoded = encode_verified(input);
+        let encoded_zc = encode_zero_check(input);
         assert_eq!(encoded.is_empty(), input.is_empty());
+        assert_eq!(encoded_zc.is_empty(), input.is_empty());
         assert!(encoded.len() <= input.len().saturating_mul(2));
+        assert!(encoded_zc.len() <= input.len().saturating_mul(2));
 
         let decoded = decode_verified(&encoded, DEFAULT_MAX_OUTPUT);
+        let decoded_zc = decode_zero_check(&encoded_zc, DEFAULT_MAX_OUTPUT);
+        let decoded_cross = decode_zero_check(&encoded, DEFAULT_MAX_OUTPUT);
         let oracle = decode_oracle(&encoded, DEFAULT_MAX_OUTPUT).map_err(map_demo_err);
         assert_eq!(decoded.as_deref(), Ok(input));
+        assert_eq!(decoded_zc.as_deref(), Ok(input));
+        assert_eq!(decoded_cross.as_deref(), Ok(input));
         assert_eq!(decoded, oracle);
         assert_eq!(round_trip_verified(input).as_deref(), Ok(input));
+        assert_eq!(round_trip_zero_check(input).as_deref(), Ok(input));
     }
 
     // Long repetitive input exercises RLE fast path + >MAX_MATCH_LEN chaining.
     let long_rle = vec![0x42u8; 4096];
     let encoded_rle = encode_verified(&long_rle);
+    let encoded_rle_zc = encode_zero_check(&long_rle);
     assert!(
         encoded_rle.len() < 200,
         "expected strong compression on repetitive data, got {} bytes",
         encoded_rle.len()
     );
+    assert!(
+        encoded_rle_zc.len() < 200,
+        "expected strong zero-check compression on repetitive data, got {} bytes",
+        encoded_rle_zc.len()
+    );
     assert_eq!(
         decode_verified(&encoded_rle, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(long_rle.as_slice())
+    );
+    assert_eq!(
+        decode_zero_check(&encoded_rle_zc, DEFAULT_MAX_OUTPUT).as_deref(),
         Ok(long_rle.as_slice())
     );
     assert_eq!(
@@ -104,8 +124,13 @@ fn verus_kernel_round_trip_and_compression_edge_cases() {
         random_buf.push(rng.next_byte());
     }
     let encoded_rand = encode_verified(&random_buf);
+    let encoded_rand_zc = encode_zero_check(&random_buf);
     assert_eq!(
         decode_verified(&encoded_rand, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(random_buf.as_slice())
+    );
+    assert_eq!(
+        decode_zero_check(&encoded_rand_zc, DEFAULT_MAX_OUTPUT).as_deref(),
         Ok(random_buf.as_slice())
     );
 }
@@ -167,6 +192,44 @@ fn verus_kernel_matches_oracle_on_all_error_and_copy_paths() {
         decode_verified(&overlap_stream, expected_overlap.len() - 1),
         Err(DecodeError::OutputLimitExceeded)
     );
+
+    // Zero-check decoder agrees identically on every error & copy path.
+    assert_eq!(
+        decode_zero_check(&[5, b'a', b'b'], 64),
+        Err(DecodeError::UnexpectedEof)
+    );
+    assert_eq!(
+        decode_zero_check(&[0x80], 64),
+        Err(DecodeError::UnexpectedEof)
+    );
+    assert_eq!(
+        decode_zero_check(&[0x80, 0x00], 64),
+        Err(DecodeError::InvalidDistance)
+    );
+    assert_eq!(
+        decode_zero_check(&[0x03, b'a', b'b', b'c', b'd'], 3),
+        Err(DecodeError::OutputLimitExceeded)
+    );
+    assert_eq!(
+        decode_zero_check(&[0x00, b'x', 0xFF, 0x00], 10),
+        Err(DecodeError::OutputLimitExceeded)
+    );
+    assert_eq!(
+        decode_zero_check(&[0x00, b'z', 0x82, 0x00], 16).as_deref(),
+        Ok(b"zzzzzz".as_slice())
+    );
+    assert_eq!(
+        decode_zero_check(&[0x03, b'a', b'b', b'c', b'd', 0x81, 0x03], 16).as_deref(),
+        Ok(b"abcdabcd".as_slice())
+    );
+    assert_eq!(
+        decode_zero_check(&overlap_stream, expected_overlap.len()).as_deref(),
+        Ok(expected_overlap.as_slice())
+    );
+    assert_eq!(
+        decode_zero_check(&overlap_stream, expected_overlap.len() - 1),
+        Err(DecodeError::OutputLimitExceeded)
+    );
 }
 
 #[test]
@@ -188,9 +251,12 @@ fn verus_kernel_differential_equivalence_against_demo_oracle() {
         }
 
         let encoded = encode_verified(&payload);
+        let encoded_zc = encode_zero_check(&payload);
         let dec_verus = decode_verified(&encoded, DEFAULT_MAX_OUTPUT);
+        let dec_zc = decode_zero_check(&encoded_zc, DEFAULT_MAX_OUTPUT);
         let dec_oracle = decode_oracle(&encoded, DEFAULT_MAX_OUTPUT).map_err(map_demo_err);
         assert_eq!(dec_verus.as_deref(), Ok(payload.as_slice()));
+        assert_eq!(dec_zc.as_deref(), Ok(payload.as_slice()));
         assert_eq!(dec_verus, dec_oracle);
     }
 
@@ -204,7 +270,89 @@ fn verus_kernel_differential_equivalence_against_demo_oracle() {
         }
 
         let dec_verus = decode_verified(&hostile, max_out);
+        let dec_zc = decode_zero_check(&hostile, max_out);
         let dec_oracle = decode_oracle(&hostile, max_out).map_err(map_demo_err);
         assert_eq!(dec_verus, dec_oracle);
+        assert_eq!(dec_zc, dec_oracle);
     }
+}
+
+#[test]
+fn verus_zero_check_perf_kernels_match_checked_and_validate_boundaries() {
+    // 1. VerifiedIndexMap
+    assert!(VerifiedIndexMap::new(vec![0, 4], 4).is_none());
+    let empty_map = VerifiedIndexMap::new(vec![], 4).expect("empty index map valid");
+    assert!(empty_map.is_empty());
+    assert_eq!(empty_map.len(), 0);
+
+    let mut rng = SplitMix64::new(0x1234_5678_9ABC_DEF0);
+    let table_len: usize = 64;
+    let table: Vec<u64> = (0..table_len).map(|_| rng.next_u64()).collect();
+    let indices: Vec<usize> = (0..512).map(|_| rng.next_usize(table_len)).collect();
+    let idx_map = VerifiedIndexMap::new(indices.clone(), table_len).expect("valid index map");
+    assert!(!idx_map.is_empty());
+    assert_eq!(idx_map.len(), 512);
+    assert_eq!(idx_map.gather_sum_checked(&table[..table_len - 1]), None);
+    assert_eq!(idx_map.gather_sum_zero_check(&table[..table_len - 1]), None);
+    let expected_sum: u64 = indices
+        .iter()
+        .fold(0u64, |acc, &i| acc.wrapping_add(table[i]));
+    assert_eq!(idx_map.gather_sum_checked(&table), Some(expected_sum));
+    assert_eq!(idx_map.gather_sum_zero_check(&table), Some(expected_sum));
+
+    // 2. VerifiedCsrMatrix boundary rejections & exact equivalence
+    assert!(VerifiedCsrMatrix::new(2, 3, vec![0, 1], vec![0], vec![1]).is_none());
+    assert!(VerifiedCsrMatrix::new(1, 3, vec![0, 1], vec![0], vec![1, 2]).is_none());
+    assert!(VerifiedCsrMatrix::new(1, 3, vec![1, 1], vec![0], vec![1]).is_none());
+    assert!(VerifiedCsrMatrix::new(2, 3, vec![0, 2, 1], vec![0, 1], vec![1, 2]).is_none());
+    assert!(VerifiedCsrMatrix::new(1, 3, vec![0, 1], vec![3], vec![1]).is_none());
+
+    let num_rows: usize = 32;
+    let num_cols: usize = 48;
+    let mut row_ptr = Vec::with_capacity(num_rows + 1);
+    let mut col_idx = Vec::new();
+    let mut values = Vec::new();
+    row_ptr.push(0);
+    for _ in 0..num_rows {
+        let deg = rng.next_usize(8);
+        for _ in 0..deg {
+            col_idx.push(rng.next_usize(num_cols));
+            values.push(rng.next_u64());
+        }
+        row_ptr.push(values.len());
+    }
+    let csr = VerifiedCsrMatrix::new(num_rows, num_cols, row_ptr, col_idx, values)
+        .expect("valid CSR matrix");
+    assert_eq!(csr.num_rows(), num_rows);
+    let x: Vec<u64> = (0..num_cols).map(|_| rng.next_u64()).collect();
+    assert_eq!(csr.spmv_checked(&x[..num_cols - 1]), None);
+    assert_eq!(csr.spmv_zero_check(&x[..num_cols - 1]), None);
+    let y_chk = csr.spmv_checked(&x).expect("checked spmv");
+    let y_zc = csr.spmv_zero_check(&x).expect("zero-check spmv");
+    assert_eq!(y_chk, y_zc);
+
+    // 3. VerifiedSortedVec boundary rejections & exact binary-search equivalence
+    assert!(VerifiedSortedVec::new(vec![10, 5, 20]).is_none());
+    let empty_sorted = VerifiedSortedVec::new(vec![]).expect("empty sorted valid");
+    assert_eq!(
+        empty_sorted.batch_lower_bound_zero_check(&[0, 10]),
+        vec![0, 0]
+    );
+
+    let mut data: Vec<u64> = (0..256).map(|_| rng.next_u64() & 0x3FF).collect();
+    data.sort_unstable();
+    let sorted = VerifiedSortedVec::new(data.clone()).expect("sorted valid");
+    let mut queries: Vec<u64> = (0..512).map(|_| rng.next_u64() & 0x4FF).collect();
+    queries.push(0);
+    queries.push(u64::MAX);
+    let res_chk = sorted.batch_lower_bound_checked(&queries);
+    let res_bcmov = sorted.batch_lower_bound_branchless_checked(&queries);
+    let res_zc = sorted.batch_lower_bound_zero_check(&queries);
+    let res_std: Vec<usize> = queries
+        .iter()
+        .map(|q| data.partition_point(|&v| v < *q))
+        .collect();
+    assert_eq!(res_chk, res_std);
+    assert_eq!(res_bcmov, res_std);
+    assert_eq!(res_zc, res_std);
 }

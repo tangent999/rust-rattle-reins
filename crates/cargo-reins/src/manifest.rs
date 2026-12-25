@@ -9,6 +9,9 @@ use toml::Value as TomlValue;
 
 use crate::config::{AssuranceLevel, ReinsConfig, WorkspaceInfo};
 
+/// Name of the human-audited TCB crate providing Verus-specified zero-check primitives.
+pub(crate) const PROVED_OPS_CRATE_NAME: &str = "reins-proved-ops";
+
 /// Core Rust lints that MUST be configured as `forbid` in the root manifest.
 pub(crate) const REQUIRED_FORBID_RUST_LINTS: &[&str] = &["unsafe_code", "unused_must_use"];
 
@@ -68,6 +71,27 @@ pub(crate) fn run_manifest_and_config_guard(
 
     for member in &ws.members {
         let level = cfg.level_for(&member.name);
+        let is_proved_ops_tcb = member.name == PROVED_OPS_CRATE_NAME
+            && member.rel_manifest_path == "crates/reins-proved-ops/Cargo.toml";
+
+        if is_proved_ops_tcb {
+            check_proved_ops_tcb_manifest(
+                &member.name,
+                &member.rel_manifest_path,
+                &member.manifest_path,
+                &mut violations,
+            )?;
+            continue;
+        }
+
+        if member.depends_on_proved_ops && level != AssuranceLevel::L3 {
+            violations.push(format!(
+                "  - {} (member `{}` [{level}]): forbidden dependency on `{PROVED_OPS_CRATE_NAME}` (P3-G) -> \
+                 Proved zero-check primitives may ONLY be used by `L3` Verus-verified crates.",
+                member.rel_manifest_path, member.name
+            ));
+        }
+
         if level == AssuranceLevel::L3 {
             check_l3_member_manifest(
                 &member.name,
@@ -209,6 +233,78 @@ fn check_member_inherits_lints(
         if key != "workspace" {
             violations.push(format!(
                 "  - {rel_manifest} (member `{name}`): forbidden local `[lints.{key}]` override (must only inherit workspace lints)"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Validates the protected `reins-proved-ops` TCB crate manifest:
+/// 1. Must opt into Verus metadata generation via `[package.metadata.verus] verify = true`.
+/// 2. Relaxes ONLY `unsafe_code`; every other mandatory Rust & Clippy `forbid`
+///    lint MUST remain strictly `forbid`.
+fn check_proved_ops_tcb_manifest(
+    name: &str,
+    rel_manifest: &str,
+    manifest_path: &Path,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(manifest_path)
+        .map_err(|err| format!("Failed to read `{}`: {err}", manifest_path.display()))?;
+    let table: toml::Table = toml::from_str(&raw).map_err(|err| {
+        format!(
+            "Failed to parse `{}` as TOML: {err}",
+            manifest_path.display()
+        )
+    })?;
+
+    let verus_enabled = table
+        .get("package")
+        .and_then(TomlValue::as_table)
+        .and_then(|p| p.get("metadata"))
+        .and_then(TomlValue::as_table)
+        .and_then(|m| m.get("verus"))
+        .and_then(TomlValue::as_table)
+        .and_then(|v| v.get("verify"))
+        .and_then(TomlValue::as_bool)
+        == Some(true);
+    if !verus_enabled {
+        violations.push(format!(
+            "  - {rel_manifest} (TCB crate `{name}`): missing `[package.metadata.verus] verify = true` (P3-G)"
+        ));
+    }
+
+    let Some(lints) = table.get("lints").and_then(TomlValue::as_table) else {
+        violations.push(format!(
+            "  - {rel_manifest} (TCB crate `{name}`): missing `[lints]` table"
+        ));
+        return Ok(());
+    };
+
+    let rust_lints = lints.get("rust").and_then(TomlValue::as_table);
+    for &lint in REQUIRED_FORBID_RUST_LINTS {
+        if lint == "unsafe_code" {
+            continue;
+        }
+        let ok = rust_lints
+            .and_then(|t| t.get(lint))
+            .is_some_and(is_forbid_value);
+        if !ok {
+            violations.push(format!(
+                "  - {rel_manifest} (TCB crate `{name}`): `[lints.rust.{lint}]` must remain \"forbid\""
+            ));
+        }
+    }
+
+    let clippy_lints = lints.get("clippy").and_then(TomlValue::as_table);
+    for &lint in REQUIRED_FORBID_CLIPPY_LINTS {
+        let ok = clippy_lints
+            .and_then(|t| t.get(lint))
+            .is_some_and(is_forbid_value);
+        if !ok {
+            violations.push(format!(
+                "  - {rel_manifest} (TCB crate `{name}`): `[lints.clippy.{lint}]` must remain \"forbid\""
             ));
         }
     }
@@ -478,6 +574,7 @@ mod tests {
                 rel_manifest_path: String::from("crates/kernel/Cargo.toml"),
                 member_rel_dir: String::from("crates/kernel"),
                 is_untested_proc_macro: false,
+                depends_on_proved_ops: false,
                 src_dirs: vec![String::from("crates/kernel/src")],
                 extra_rs_files: vec![],
             }],

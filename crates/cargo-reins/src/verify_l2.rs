@@ -675,6 +675,7 @@ mod tests {
                 rel_manifest_path: String::from("Cargo.toml"),
                 member_rel_dir: String::new(),
                 is_untested_proc_macro: false,
+                depends_on_proved_ops: false,
                 src_dirs: vec![String::from("src")],
                 extra_rs_files: vec![],
             }],

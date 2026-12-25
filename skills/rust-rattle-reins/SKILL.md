@@ -65,7 +65,7 @@ Inspired by `anthropics/rattle/examples/zlib` and `examples/ray_tracer`:
   - Under `#[cfg(kani)]`: expands to `#[kani::requires]` / `#[kani::ensures]` / `#[kani::modifies]` (`-Z function-contracts`), verified modularly via `#[kani::proof_for_contract]` & `#[kani::stub_verified]`.
   - In debug/test builds: checked on entry and on every exit path via `debug_assert!`.
   - In release builds: zero runtime overhead.
-- **L3 kernel crates**: isolate small critical kernels (a few hundred to a few thousand lines) into dedicated Verus crates (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in protected `spec_*.rs`, prove `exec` functions with `ensures`, `invariant`, `decreases`, and `proof fn` lemmas under `--no-cheating`, and expose clean precondition-free safe Rust APIs to the rest of the Cargo workspace.
+- **L3 kernel crates**: isolate small critical kernels (a few hundred to a few thousand lines) into dedicated Verus crates (`[package.metadata.verus] verify = true`), write mathematical `spec fn`s in protected `spec_*.rs`, prove `exec` functions with `ensures`, `invariant`, `decreases`, and `proof fn` lemmas under `--no-cheating`, and expose clean precondition-free safe Rust APIs to the rest of the Cargo workspace. For extreme Rattle-grade zero-bounds-check speed while keeping `unsafe_code = "forbid"` in the kernel crate, lower Z3-proved bounds/capacity invariants exclusively through the human-audited `reins-proved-ops` TCB primitives inside `verus! { ... }` (`P3-G`).
 
 ## Hard Prohibitions (Anti-Cheating)
 

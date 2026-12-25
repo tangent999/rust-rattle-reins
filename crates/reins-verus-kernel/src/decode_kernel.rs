@@ -8,6 +8,7 @@
 //! - Bulk `slice::copy_within` for non-overlapping (`distance >= match_len`) and
 //!   exponential-doubling overlapping matches (`1 < distance < match_len`).
 
+use reins_proved_ops::{ProvedBuf, proved_add, proved_sub, slice_get_unchecked};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -494,6 +495,160 @@ pub fn decode_verified(stream: &[u8], max_output: usize) -> (res: Result<Vec<u8>
     }
 
     Ok(out)
+}
+
+/// Extreme-throughput L3+ Verus-proved zero-check decoder mathematically
+/// identical to [`decode_spec`] for all unbounded inputs.
+///
+/// Retains `unsafe_code = "forbid"` in this kernel crate while lowering Z3-proved
+/// bounds and capacity invariants through the protected `reins-proved-ops` TCB:
+/// - Zero bounds checks on every `stream` read (`slice_get_unchecked`).
+/// - Direct `memcpy` / `memset` into uninitialized `ProvedBuf<u8>` spare capacity
+///   (`extend_from_subslice_unchecked` / `extend_repeat_unchecked`).
+/// - Eliminates `Vec::resize(target_len, 0)` zero-fill double-writes on both
+///   non-overlapping and overlapping doubling matches via
+///   `extend_from_within_unchecked` (`copy_nonoverlapping`).
+pub fn decode_zero_check(stream: &[u8], max_output: usize) -> (res: Result<Vec<u8>, DecodeError>)
+    ensures
+        spec_result_view(res) == decode_spec(stream@, max_output as nat),
+        match res {
+            Ok(out) => out@.len() <= max_output,
+            Err(_) => true,
+        },
+{
+    let initial_cap = if stream.len() < max_output {
+        stream.len()
+    } else {
+        max_output
+    };
+    let mut out: ProvedBuf<u8> = ProvedBuf::with_capacity(initial_cap);
+    let mut pos: usize = 0;
+
+    while pos < stream.len()
+        invariant
+            pos <= stream@.len(),
+            out@.len() <= max_output,
+            out@.len() <= out.spec_cap(),
+            decode_from(stream@, pos as nat, out@, max_output as nat)
+                == decode_spec(stream@, max_output as nat),
+        decreases stream@.len() - pos,
+    {
+        let tag = *slice_get_unchecked(stream, pos);
+        if tag < 0x80u8 {
+            let literal_len: usize = proved_add(usize::from(tag), 1);
+            if literal_len > proved_sub(max_output, out.len()) {
+                return Err(DecodeError::OutputLimitExceeded);
+            }
+            if literal_len > proved_sub(proved_sub(stream.len(), pos), 1) {
+                return Err(DecodeError::UnexpectedEof);
+            }
+
+            let lit_start: usize = proved_add(pos, 1);
+            let lit_end: usize = proved_add(lit_start, literal_len);
+            out.ensure_spare(literal_len);
+            out.extend_from_subslice_unchecked(stream, lit_start, literal_len);
+            pos = lit_end;
+        } else {
+            let match_len: usize = proved_add(usize::from(tag & 0x7Fu8), MIN_MATCH_LEN);
+            let dist_pos: usize = proved_add(pos, 1);
+            if dist_pos >= stream.len() {
+                return Err(DecodeError::UnexpectedEof);
+            }
+            let dist_byte = *slice_get_unchecked(stream, dist_pos);
+            let distance: usize = proved_add(usize::from(dist_byte), 1);
+            let old_len: usize = out.len();
+            if distance > old_len {
+                return Err(DecodeError::InvalidDistance);
+            }
+            if match_len > proved_sub(max_output, old_len) {
+                return Err(DecodeError::OutputLimitExceeded);
+            }
+
+            let start: usize = proved_sub(old_len, distance);
+            let ghost out_before = out@;
+            out.ensure_spare(match_len);
+
+            if distance == 1 {
+                let byte = *out.get_unchecked(start);
+                out.extend_repeat_unchecked(byte, match_len);
+                proof {
+                    lemma_copy_back_rle(out_before, match_len as nat);
+                }
+            } else if distance >= match_len {
+                // Non-overlapping match: zero-zero-fill `copy_nonoverlapping` directly into spare capacity.
+                out.extend_from_within_unchecked(start, match_len);
+                proof {
+                    lemma_copy_back_doubling_chunk(
+                        out_before,
+                        start as nat,
+                        distance as nat,
+                        1,
+                        match_len as nat,
+                    );
+                }
+            } else {
+                // Overlapping match: single `ensure_spare` + O(log(match_len)) zero-zero-fill
+                // `copy_nonoverlapping` doubling directly into uninitialized spare capacity.
+                let mut written: usize = 0;
+                let mut chunk_size: usize = distance;
+                let ghost mut q: nat = 1;
+
+                while written < match_len
+                    invariant
+                        1 <= distance <= out_before.len(),
+                        start == out_before.len() - distance,
+                        old_len == out_before.len(),
+                        0 <= written <= match_len,
+                        old_len + match_len <= max_output,
+                        out@.len() == old_len + written,
+                        old_len + match_len <= out.spec_cap(),
+                        out@ =~= spec_copy_back(out_before, distance as nat, written as nat),
+                        q >= 1,
+                        written < match_len ==> chunk_size as nat == q * (distance as nat),
+                        written < match_len ==> out@.len() == start + q * (distance as nat),
+                        forall|i: int| start + distance <= i < out@.len()
+                            ==> #[trigger] out@[i] == out@[i - distance],
+                    decreases match_len - written,
+                {
+                    let remaining: usize = proved_sub(match_len, written);
+                    let take: usize = if remaining < chunk_size {
+                        remaining
+                    } else {
+                        chunk_size
+                    };
+                    let ghost before_step = out@;
+                    out.extend_from_within_unchecked(start, take);
+                    proof {
+                        lemma_copy_back_doubling_chunk(
+                            before_step,
+                            start as nat,
+                            distance as nat,
+                            q,
+                            take as nat,
+                        );
+                        lemma_copy_back_add(out_before, distance as nat, written as nat, take as nat);
+                        lemma_copy_back_len(out_before, distance as nat, (written + take) as nat);
+                    }
+                    written = proved_add(written, take);
+                    if written < match_len {
+                        assert(take == chunk_size);
+                        assert(chunk_size + chunk_size == out@.len() - start);
+                        chunk_size = proved_add(chunk_size, chunk_size);
+                        proof {
+                            assert((2 * q) * (distance as nat)
+                                == q * (distance as nat) + q * (distance as nat))
+                                by (nonlinear_arith);
+                            q = 2 * q;
+                        }
+                    }
+                }
+            }
+
+            pos = proved_add(pos, 2);
+        }
+    }
+
+    Ok(out.into_vec())
 }
 
 } // verus!

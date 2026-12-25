@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Reference L3 Verus deductive-verification pilot kernel: unbounded mathematical proofs of LZ-style codec correctness, narrow-validator encoding, and round-trip theorem under --no-cheating."
 
 [dependencies]
+reins-proved-ops = { path = "../reins-proved-ops" }
 vstd = "0.0.0-2026-12-20-0236"
 
 [dev-dependencies]

@@ -491,7 +491,7 @@ fn run(opts: &Options) -> Result<(), String> {
         "audit" => {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
-            run_source_audit(&ws.root, &cfg)?;
+            run_source_audit(&ws, &cfg)?;
             run_manifest_and_config_guard(&ws, &cfg)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;
@@ -526,7 +526,7 @@ fn run(opts: &Options) -> Result<(), String> {
         }
         "verus" => {
             let cfg = ReinsConfig::load(&ws)?;
-            run_source_audit(&ws.root, &cfg)?;
+            run_source_audit(&ws, &cfg)?;
             run_manifest_and_config_guard(&ws, &cfg)?;
             run_l3_verus_coverage_audit(&ws, &cfg)?;
             run_verus_verification(&ws, &cfg)?;
@@ -536,7 +536,7 @@ fn run(opts: &Options) -> Result<(), String> {
         "verify" => {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
-            run_source_audit(&ws.root, &cfg)?;
+            run_source_audit(&ws, &cfg)?;
             run_manifest_and_config_guard(&ws, &cfg)?;
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;

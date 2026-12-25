@@ -125,6 +125,7 @@ pub(crate) struct MemberInfo {
     pub(crate) rel_manifest_path: String,
     pub(crate) member_rel_dir: String,
     pub(crate) is_untested_proc_macro: bool,
+    pub(crate) depends_on_proved_ops: bool,
     pub(crate) src_dirs: Vec<String>,
     pub(crate) extra_rs_files: Vec<String>,
 }
@@ -400,12 +401,30 @@ pub(crate) fn discover_workspace_in(dir: &Path) -> Result<WorkspaceInfo, String>
             }
         }
 
+        let depends_on_proved_ops = pkg
+            .get("dependencies")
+            .and_then(JsonValue::as_array)
+            .is_some_and(|deps| {
+                deps.iter().any(|dep| {
+                    let is_proved_ops = dep
+                        .get("name")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|n| n == "reins-proved-ops");
+                    let is_dev_only = dep
+                        .get("kind")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|k| k == "dev");
+                    is_proved_ops && !is_dev_only
+                })
+            });
+
         let info = MemberInfo {
             name: String::from(name),
             manifest_path,
             rel_manifest_path: rel_manifest_path.clone(),
             member_rel_dir,
             is_untested_proc_macro: has_proc_macro_lib && !has_any_testable_target,
+            depends_on_proved_ops,
             src_dirs: dir_set.into_iter().collect(),
             extra_rs_files: extra_files.into_iter().collect(),
         };
@@ -447,10 +466,11 @@ impl ReinsConfig {
             let _: bool = set.insert(member.rel_manifest_path.clone());
         }
 
-        // Protect governance crates & regression suites when present in this repository.
+        // Protect governance & TCB crates and regression suites when present in this repository.
         for optional_dir in [
             "crates/reins-contracts/",
             "crates/reins-contracts-macros/",
+            "crates/reins-proved-ops/",
             "crates/cargo-reins/",
             "tests/regression/",
         ] {
@@ -637,6 +657,21 @@ impl ReinsConfig {
             .iter()
             .filter(|m| self.level_for(&m.name) == AssuranceLevel::L3)
             .collect()
+    }
+
+    /// Returns `true` if `rel_path` lies inside a workspace member declared as `L3`.
+    pub(crate) fn is_in_l3_member(&self, ws: &WorkspaceInfo, rel_path: &str) -> bool {
+        let norm = normalize_slashes(rel_path);
+        for member in self.crates_for_l3_verus(ws) {
+            if member.member_rel_dir.is_empty() {
+                return true;
+            }
+            let prefix = format!("{}/", member.member_rel_dir.trim_end_matches('/'));
+            if norm.starts_with(&prefix) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Returns `true` if `rel_path` is a protected governance, manifest, build script,
@@ -902,6 +937,7 @@ mod tests {
                 rel_manifest_path: String::from("Cargo.toml"),
                 member_rel_dir: String::new(),
                 is_untested_proc_macro: false,
+                depends_on_proved_ops: false,
                 src_dirs: vec![String::from("src")],
                 extra_rs_files: vec![],
             }],

@@ -15,22 +15,25 @@
 | **L0** | **Hardened Guardrail** | **Implemented (Phase 1)** | 30 `forbid` lints + `clippy.toml` (`process::abort` blocked, loud test assertions) + `syn` AST audit + member manifest inheritance + rustflags isolation + `reins.lock` SHA-256 & inventory locks + protected CI & `CODEOWNERS` |
 | **L1** | **Differential, Coverage & Mutation Tested** | **Implemented (Phase 2)** | Plain Oracle + unified `bolero` property/Kani harnesses, `cargo reins coverage` (`cargo-llvm-cov` line & region gates exposing silent fallback branches), and `cargo reins mutants` (`cargo-mutants` kill-score gate automating Rattle `large.md` Step 12) |
 | **L2** | **Bounded-Proved (Kani)** | **Implemented (Phase 2)** | Proc-macro contracts (`reins-contracts-macros`) lowering to Kani native `#[kani::requires]` / `#[kani::ensures]` / `#[kani::modifies]` (`-Z function-contracts`), 100% `pub fn` `#[kani::proof_for_contract]` coverage enforcement, P2-A..E anti-cheating AST guards, and Kani + Miri CI jobs |
-| **L3** | **Deductively Proved (Verus)** | **Implemented (Phase 3)** | Unbounded Z3 deductive functional correctness & round-trip proofs (`spec fn` vs `exec fn`) for small critical kernels (`reins-verus-kernel`) via `cargo reins verus` (`--no-cheating`), P3-A..F Verus anti-cheating guards, static API-safety & `verus!` coverage gates, `reins.lock` v3 `[verus]` inventory, and Verus CI job |
+| **L3** | **Deductively Proved + Zero-Check (Verus)** | **Implemented (v0.2.2)** | Unbounded Z3 deductive functional correctness & round-trip proofs (`spec fn` vs `exec fn`) for critical kernels (`reins-verus-kernel`) via `cargo reins verus` (`--no-cheating`), plus **L3+ Proved Zero-Check Execution** lowering Z3-proved invariants through the locked `reins-proved-ops` TCB (`unsafe_code = "forbid"` intact in AI kernels), P3-A..G Verus anti-cheating guards, `reins.lock` v3 `[verus]` inventory, and Verus CI job |
 
 ---
 
-## Core Capabilities (Phase 3 / L0–L3)
+## Core Capabilities (v0.2.2 / L0–L3+)
 
 1. **Tiered Per-Crate Assurance (`.reins.toml` `[levels]`)**
-   - Declare each crate's tier (`L0`, `L1`, `L2`, `L3`) in [`.reins.toml`](.reins.toml) — glue/CLI crates stay lightweight at `L0`, parsers/codecs run `L1` + `L2` Kani proofs ([`reins-demo`](crates/reins-demo)), and critical kernels run `L1` + **`L3` Verus unbounded deductive proofs** ([`reins-verus-kernel`](crates/reins-verus-kernel)).
-2. **Hardened, CI-Anchored AI Supervision (`33/33` Known Red-Team Attacks Intercepted, `0` False Positives)**
-   - Blocks all Phase 1 bypass classes (`E1`–`E6`, `E2-B` off-matrix/unpaired platform `cfg` test silencing), Phase 2 Kani bypass classes (`P2-A`..`P2-E`, including `#[cfg(not(test))]` / `#[cfg(not(kani))]` exemption smuggling), **and** Phase 3 Verus bypass classes (`P3-A` `#[cfg(verus_only)]` code divergence, `P3-B` `assume`/`admit`/`admit::<()>()`/`axiom fn`/`#[verifier::external*]`/`#[verus::trusted]`/`#[trusted]` proof holes, `P3-C`/`P3-E`/`P3-F` unverified `pub fn` or `trait impl` outside `verus!`, `#[cfg(not(test))]`/`#[cfg(not(kani))]` smuggling, stripped `metadata.verus.verify`, or deleted locked Verus specs/lemmas).
-   - [`reins.lock`](reins.lock) (v3) locks normalized SHA-256 hashes of all protected files, compiled test names (`[tests]`), Kani proof harnesses (`[kani]`), and Verus L3 spec/exec/proof items (`[verus]`).
-3. **Unbounded Verus L3 Deductive Proofs Inside Standard Cargo**
-   - [`crates/reins-verus-kernel`](crates/reins-verus-kernel/src/lib.rs) adapts `anthropics/rattle/examples/zlib` into a standard Cargo crate verified by `cargo reins verus` (`cargo verus verify -- --no-cheating`):
-     - [`spec_codec.rs`](crates/reins-verus-kernel/src/spec_codec.rs) (**Protected**): pure mathematical `spec fn decode_spec` twin.
-     - [`decode_kernel.rs`](crates/reins-verus-kernel/src/decode_kernel.rs): proves `decode_verified(stream, max_output) == decode_spec(stream@, max_output)` for **all unbounded lengths** (covering RLE, non-overlapping, and exponential-doubling overlapping copies + all 3 error variants, with zero dead fallback branches).
-     - [`encode_kernel.rs`](crates/reins-verus-kernel/src/encode_kernel.rs): separates an untrusted hash heuristic from a narrow verified emitter and proves the unbounded round-trip theorem `decode_verified(&encode_verified(input), input.len()) == Ok(input)` with zero `unsafe`, zero `assume`/`admit`, and zero `#[verus::trusted]`.
+   - Declare each crate's tier (`L0`, `L1`, `L2`, `L3`) in [`.reins.toml`](.reins.toml) — glue/CLI crates stay lightweight at `L0`, parsers/codecs run `L1` + `L2` Kani proofs ([`reins-demo`](crates/reins-demo)), and critical kernels run `L1` + **`L3` Verus unbounded deductive proofs + L3+ Proved Zero-Check lowering** ([`reins-verus-kernel`](crates/reins-verus-kernel)).
+2. **Hardened, CI-Anchored AI Supervision (`36/36` Known Red-Team Attacks Intercepted, `0` False Positives)**
+   - Blocks all Phase 1 bypass classes (`E1`–`E6`, `E2-B` off-matrix/unpaired platform `cfg` test silencing), Phase 2 Kani bypass classes (`P2-A`..`P2-E`, including `#[cfg(not(test))]` / `#[cfg(not(kani))]` exemption smuggling and escaping `include!`), **and** Phase 3 Verus bypass classes (`P3-A` `#[cfg(verus_only)]` code divergence, `P3-B` `assume`/`admit`/`admit::<()>()`/`axiom fn`/`#[verifier::external*]`/`#[verus::trusted]`/`#[trusted]` proof holes, `P3-C`/`P3-E`/`P3-F` unverified `pub fn` or `trait impl` outside `verus!`, macro aliasing `use ...::verus as ...`, stripped `metadata.verus.verify`, deleted locked Verus items, **and `P3-G` unauthorized use or tampering of `reins-proved-ops` outside L3 `verus!` blocks**).
+   - [`reins.lock`](reins.lock) (v3) locks normalized SHA-256 hashes of all protected files (including `crates/reins-proved-ops/`), compiled test names (`[tests]`), Kani proof harnesses (`[kani]`), and Verus L3 spec/exec/proof items (`[verus]`).
+3. **Approaching Rattle Performance: Unbounded Verus L3 Proofs + Proved Zero-Check Lowering (`reins-proved-ops`)**
+   - Standard `rustc`/LLVM erases Verus ghost proofs before codegen, leaving data-dependent bounds checks (`table[indices[i]]`, `x[col_idx[k]]`, `data[mid]`) and `Vec::resize(0)` zero-fill double-writes intact.
+   - [`crates/reins-proved-ops`](crates/reins-proved-ops/src/lib.rs) (**Protected Human-Owned TCB**, locked by `reins.lock` + `CODEOWNERS`) bridges Verus proofs directly to LLVM with ~10 atomic primitives (`slice_get_unchecked`, `array_get_unchecked`, `slice_read_u32_le_unchecked`, `slice_read_u64_le_unchecked`, `proved_assume` → `llvm.assume`, `proved_unreachable`, `proved_select_unpredictable` → hardware `cmov`, and `ProvedBuf<T>` zero-capacity-check / zero-zero-fill spare-capacity writes).
+   - **AI-authored L3 kernels (`reins-verus-kernel`) retain `unsafe_code = "forbid"`**, yet achieve **0 `panic_bounds_check` calls** in Release x86-64 assembly across 5 verified kernel families (`101 verified, 0 errors` under `--no-cheating`):
+     - [`spec_codec.rs`](crates/reins-verus-kernel/src/spec_codec.rs) & [`spec_kernels.rs`](crates/reins-verus-kernel/src/spec_kernels.rs) (**Protected**): pure mathematical `spec fn` twins.
+     - [`decode_kernel.rs`](crates/reins-verus-kernel/src/decode_kernel.rs): `decode_verified` (L3 Safe-Checked) & `decode_zero_check` (L3+ Zero-Check, eliminating `resize(0)` double-writes and short `memcpy`/`memset` call overhead).
+     - [`encode_kernel.rs`](crates/reins-verus-kernel/src/encode_kernel.rs): `encode_verified` & `encode_zero_check` (single tight `len + len/128 + 1` `ProvedBuf<u8>` pre-allocation, zero capacity checks, unaligned 32/64-bit loads, and unbounded round-trip theorem `round_trip_zero_check`).
+     - [`perf_kernels.rs`](crates/reins-verus-kernel/src/perf_kernels.rs): `#[verifier::type_invariant]`-backed `VerifiedIndexMap` (Indirect Gather), `VerifiedCsrMatrix` (CSR SpMV), and `VerifiedSortedVec` (Branchless `cmov` Batch Binary Search).
 4. **Sound Kani Function Contracts With Zero Release Overhead (L2)**
    - [`crates/reins-contracts`](crates/reins-contracts/src/lib.rs) + [`crates/reins-contracts-macros`](crates/reins-contracts-macros/src/lib.rs) provide `#[reins::requires(...)]`, `#[reins::ensures(|ret| ...)]` (with `old(...)`), and `#[reins::modifies(...)]` aligned with Kani `-Z function-contracts` and Rust's experimental `core::contracts`.
 5. **Silent-Fallback & Bug-Planting Gates (L1) + Ecosystem Frictionless Adoption**
@@ -66,18 +69,21 @@
 | [`crates/cargo-reins/src/main.rs`](crates/cargo-reins/src/main.rs) | Cross-platform Cargo subcommand (`init` / `lock` / `verify` / `audit` / `coverage` / `mutants` / `kani` / `verus` / `metrics` / `regression`) |
 | [`crates/reins-contracts/src/lib.rs`](crates/reins-contracts/src/lib.rs) | `#![no_std]` contract attributes re-export, `invariant!`, `compile_assert!`, `NonEmptySlice`, `BoundedUsize` |
 | [`crates/reins-contracts-macros/src/lib.rs`](crates/reins-contracts-macros/src/lib.rs) | Proc-macro attributes (`#[requires]`, `#[ensures]`, `#[modifies]`) targeting Kani `-Z function-contracts` |
+| [`crates/reins-proved-ops/src/lib.rs`](crates/reins-proved-ops/src/lib.rs) | **Protected TCB (`P3-G`)**: Verus-specified zero-check primitives (`slice_get_unchecked`, `slice_read_u64_le_unchecked`, `proved_assume`, `proved_select_unpredictable`, `ProvedBuf<T>`) |
 | [`crates/reins-demo/src/spec_oracle.rs`](crates/reins-demo/src/spec_oracle.rs) | **L2 Pilot (Protected)**: Minimal, human-auditable LZ-style reference decoder ("Plain Oracle") |
 | [`crates/reins-demo/src/fast_codec.rs`](crates/reins-demo/src/fast_codec.rs) | **L2 Pilot**: Fallback-cleaned Safe Rust codec with `#[reins::ensures]` + `proof_for_contract` + `stub_verified` |
 | [`crates/reins-demo/src/typestate.rs`](crates/reins-demo/src/typestate.rs) | **L2 Pilot**: Typestate `FrameBuilder` with 100% contracted `pub fn`s + Kani panic-freedom proofs |
 | [`crates/reins-verus-kernel/src/spec_codec.rs`](crates/reins-verus-kernel/src/spec_codec.rs) | **L3 Pilot (Protected)**: Mathematical Verus `spec fn decode_spec` wire-format specification |
-| [`crates/reins-verus-kernel/src/decode_kernel.rs`](crates/reins-verus-kernel/src/decode_kernel.rs) | **L3 Pilot**: Unbounded Verus-proved decoder (`decode_verified`, incl. RLE & exponential doubling proofs) |
-| [`crates/reins-verus-kernel/src/encode_kernel.rs`](crates/reins-verus-kernel/src/encode_kernel.rs) | **L3 Pilot**: Unbounded Verus-proved encoder (`encode_verified`) & round-trip theorem (`round_trip_verified`) |
-| [`crates/reins-verus-kernel/tests/spec_verus_equivalence.rs`](crates/reins-verus-kernel/tests/spec_verus_equivalence.rs) | **Protected L3 Spec Tests**: 4,500+ cross-oracle differential & error-path tests |
+| [`crates/reins-verus-kernel/src/spec_kernels.rs`](crates/reins-verus-kernel/src/spec_kernels.rs) | **L3 Pilot (Protected)**: Mathematical Verus specs for Indirect Gather, CSR SpMV, and Binary Search |
+| [`crates/reins-verus-kernel/src/decode_kernel.rs`](crates/reins-verus-kernel/src/decode_kernel.rs) | **L3/L3+ Pilot**: Unbounded Verus-proved `decode_verified` & zero-check `decode_zero_check` |
+| [`crates/reins-verus-kernel/src/encode_kernel.rs`](crates/reins-verus-kernel/src/encode_kernel.rs) | **L3/L3+ Pilot**: Unbounded Verus-proved `encode_verified`, `encode_zero_check` & round-trip theorems |
+| [`crates/reins-verus-kernel/src/perf_kernels.rs`](crates/reins-verus-kernel/src/perf_kernels.rs) | **L3/L3+ Pilot**: `VerifiedIndexMap`, `VerifiedCsrMatrix`, and `VerifiedSortedVec` (checked vs zero-check) |
+| [`crates/reins-verus-kernel/tests/spec_verus_equivalence.rs`](crates/reins-verus-kernel/tests/spec_verus_equivalence.rs) | **Protected L3 Spec Tests**: 4,500+ cross-oracle differential, error-path & kernel boundary tests |
 | [`crates/reins-demo/tests/bolero_properties.rs`](crates/reins-demo/tests/bolero_properties.rs) | Unified Bolero property-test / fuzz / Kani equivalence harnesses |
 | [`crates/reins-demo/tests/spec_equivalence.rs`](crates/reins-demo/tests/spec_equivalence.rs) | **Protected Spec Tests**: 6,000+ deterministic round-trip & hostile-stream differential tests |
 | [`crates/reins-demo/tests/kani_proofs.rs`](crates/reins-demo/tests/kani_proofs.rs) | Cross-module Kani relational round-trip & wire-verification proofs |
-| [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | Live 33-attack Red-Team AI bypass regression suite (`M01`–`M33`, covering E1–E6, E2-B, P2-A..E & P3-A..F) |
-| [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs) | Live Release throughput (MB/s: Oracle vs L2 vs L3 Verus) & zero-overhead contract benchmark |
+| [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | Live 36-attack Red-Team AI bypass regression suite (`M01`–`M36`, covering E1–E6, E2-B, P2-A..E & P3-A..G) |
+| [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs) | Multi-round (11 rounds/run) Release throughput benchmark (Oracle vs L0/L2 vs L3 Checked vs L3+ Zero-Check) |
 | [`tests/regression/tests/release_regression.rs`](tests/regression/tests/release_regression.rs) | Release regression suite (golden wire format across Oracle/L2/L3, contract checks, skill/template sync) |
 
 ---
@@ -116,7 +122,7 @@ cargo reins kani
 # 5. L3 Verus unbounded deductive proofs (Windows / macOS / Linux; requires `cargo-verus`)
 cargo reins verus
 
-# 6. Live 33-attack Red-Team regression + Release throughput benchmark
+# 6. Live 36-attack Red-Team regression + Multi-round Release throughput benchmark
 cargo reins metrics
 
 # 7. Release regression suite
@@ -125,10 +131,70 @@ cargo reins regression
 
 ---
 
+## Performance Benchmark Report (v0.2.2: L3+ Proved Zero-Check Execution)
+
+Source: [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs).
+Reproduce locally with `cargo run --release --package reins-metrics --bin throughput_bench` (or `cargo reins metrics`).
+
+- **Test Hardware**: Intel Core Ultra 7 270K Plus (24 cores, single-threaded Release execution, default `opt-level = 3`).
+- **Methodology**: Every workload runs 2 warmups + **3 independent invocations × 11 timed rounds = 33 timed rounds** per platform; tables below report the **median of the 3 run-medians** (with `unsafe_code = "forbid"` intact in `reins-verus-kernel` and `101 verified, 0 errors` under `cargo reins verus --no-cheating`).
+
+### 1. WSL2 Ubuntu-24.04 Linux (`x86_64-unknown-linux-gnu`, `rustc 1.101.0`)
+
+| Kernel & Workload | L0/Oracle Baseline | L2 Fast / L3 Checked | **L3+ Zero-Check** | **L3+ vs Checked** | **L3+ vs L0/Oracle** |
+|---|---:|---:|---:|---:|---:|
+| **LZ Encode** — RLE-Heavy Binary (2 MiB, 6.9%) | — | 2,469 / 2,298 MB/s | **2,894 MB/s** | **1.26×** (1.17× vs L2) | — |
+| **LZ Encode** — Structured JSON Logs (2 MiB, 34.4%) | — | 740 / 747 MB/s | **961 MB/s** | **1.29×** (1.30× vs L2) | — |
+| **LZ Encode** — High-Entropy Random (2 MiB, 100.8%) | — | 203 / 206 MB/s | **242 MB/s** | **1.17×** (1.19× vs L2) | — |
+| **LZ Decode** — RLE-Heavy Binary (2 MiB) | 1,180 MB/s | 4,443 / 4,012 MB/s | **4,628 MB/s** | **1.15×** | **3.92×** |
+| **LZ Decode** — Structured JSON Logs (2 MiB) | 1,702 MB/s | 2,885 / 2,365 MB/s | **3,024 MB/s** | **1.28×** | **1.78×** |
+| **LZ Decode** — High-Entropy Random (2 MiB) | 24,651 MB/s | 26,087 / 25,413 MB/s | **25,305 MB/s** | **1.00×** *(RAM `memcpy` cap)* | **1.03×** |
+| **Indirect Gather** — 4M → 4K Table (L1) | 1,611 M/s | 1,596 M/s | **2,038 M/s** *(peak 2,223)* | **1.28×** *(up to 1.39×)* | **1.27×** |
+| **Indirect Gather** — 4M → 64K Table (L2) | 1,424 M/s | 1,446 M/s | **1,630 M/s** | **1.13×** | **1.14×** |
+| **CSR SpMV** — 32K×4K (~1.05M nnz, L1 `x`) | 1,656 M/s | 2,349 M/s | **2,809 M/s** *(peak 3,014)* | **1.20×** *(up to 1.28×)* | **1.70×** *(up to 1.82×)* |
+| **CSR SpMV** — 32K×64K (~1.05M nnz, L2 `x`) | 1,270 M/s | 1,523 M/s | **1,755 M/s** | **1.15×** | **1.38×** |
+| **Binary Search** — 4K Sorted (L1, 250K q) | 24.3 Mq/s | 25.6 (branch) / 168.3 (`cmov` chk) | **197.2 Mq/s** (`cmov` ZC) | **1.17×** *(pure BCE)* | **8.12×** |
+| **Binary Search** — 64K Sorted (L2, 250K q) | 15.1 Mq/s | 15.4 (branch) / 62.4 (`cmov` chk) | **73.9 Mq/s** (`cmov` ZC) | **1.18×** *(pure BCE)* | **4.89×** |
+| **L2 Contract Macros** (64 MiB × 11 rounds) | 1,701.6 MB/s (raw) | — | **1,702.8 MB/s** | **+0.07%** *(zero overhead)* | — |
+
+### 2. Windows 11 Native (`x86_64-pc-windows-gnu`, `rustc 1.100.1`)
+
+| Kernel & Workload | L0/Oracle Baseline | L2 Fast / L3 Checked | **L3+ Zero-Check** | **L3+ vs Checked** | **L3+ vs L0/Oracle** |
+|---|---:|---:|---:|---:|---:|
+| **LZ Encode** — RLE-Heavy Binary (2 MiB, 6.9%) | — | 2,356 / 2,178 MB/s | **2,748 MB/s** | **1.26×** (1.17× vs L2) | — |
+| **LZ Encode** — Structured JSON Logs (2 MiB, 34.4%) | — | 722 / 717 MB/s | **929 MB/s** | **1.30×** (1.29× vs L2) | — |
+| **LZ Encode** — High-Entropy Random (2 MiB, 100.8%) | — | 188 / 196 MB/s | **219 MB/s** | **1.12×** (1.16× vs L2) | — |
+| **LZ Decode** — RLE-Heavy Binary (2 MiB) | 859 MB/s | 1,854 / 1,768 MB/s | **1,878 MB/s** | **1.06×** | **2.19×** |
+| **LZ Decode** — Structured JSON Logs (2 MiB) | 939 MB/s | 1,256 / 1,139 MB/s | **1,392 MB/s** | **1.22×** | **1.48×** |
+| **LZ Decode** — High-Entropy Random (2 MiB) | 2,802 MB/s | 5,232 / 5,129 MB/s | **4,767 MB/s** | **0.93×** *(Win alloc/page-fault bound)* | **1.70×** |
+| **Indirect Gather** — 4M → 4K Table (L1) | 1,704 M/s | 1,717 M/s | **2,300 M/s** | **1.34×** | **1.35×** |
+| **Indirect Gather** — 4M → 64K Table (L2) | 1,572 M/s | 1,613 M/s | **1,721 M/s** | **1.07×** | **1.09×** |
+| **CSR SpMV** — 32K×4K (~1.05M nnz, L1 `x`) | 1,852 M/s | 2,354 M/s | **2,641 M/s** | **1.12×** | **1.43×** |
+| **CSR SpMV** — 32K×64K (~1.05M nnz, L2 `x`) | 1,270 M/s | 1,497 M/s | **1,780 M/s** | **1.19×** | **1.40×** |
+| **Binary Search** — 4K Sorted (L1, 250K q) | 24.2 Mq/s | 24.8 (branch) / 147.6 (`cmov` chk) | **170.6 Mq/s** (`cmov` ZC) | **1.16×** *(pure BCE)* | **7.05×** |
+| **Binary Search** — 64K Sorted (L2, 250K q) | 15.0 Mq/s | 15.1 (branch) / 57.6 (`cmov` chk) | **67.1 Mq/s** (`cmov` ZC) | **1.16×** *(pure BCE)* | **4.47×** |
+| **L2 Contract Macros** (64 MiB × 11 rounds) | 1,706.7 MB/s (raw) | — | **1,706.4 MB/s** | **-0.02%** *(zero overhead)* | — |
+
+### 3. x86-64 Assembly Verification (`--release -C codegen-units=1 --emit=asm`)
+
+| Function | L3 Safe-Checked (`panic_bounds_check`) | **L3+ Zero-Check (`panic_bounds_check`)** | Key Codegen Win |
+|---|---:|---:|---|
+| `encode_verified` → `encode_zero_check` | 1 | **0** | Single pre-alloc (`len + len/128 + 1`), 0 capacity checks, 1-insn `u32`/`u64` loads |
+| `decode_verified` → `decode_zero_check` | 0 *(6 libc mem calls + `resize(0)`)* | **0** *(inline `<=32B` `u64` copy, 0 `resize(0)`)* | Eliminates zero-fill double-write & short `memcpy`/`memset` PLT stalls |
+| `gather_sum_checked` → `gather_sum_zero_check` | 1 | **0** | Unlocks LLVM 4× loop unrolling on data-dependent indirect loads |
+| `spmv_checked` → `spmv_zero_check` | 1 | **0** | Pure 4× unrolled `movq + imulq + addq` inner loop (`-24%` asm lines) |
+| `batch_lower_bound_branchless_checked` → `..._zero_check` | 1 (`cmov`: 1) | **0** (`cmov`: 1) | Pure branchless `cmov` search with zero probe/output bounds checks |
+
+**Key Takeaway (Honest Boundaries)**:
+- Where loops contain **LLVM-unhoistable data-dependent indexing, tight capacity checks, or `resize(0)` double-writes** (LZ encoding, structured JSON decoding, indirect gather, CSR SpMV, branchless binary search), **L3+ Proved Zero-Check delivers +12% to +39% pure bounds/check elimination speedup on top of L3 Safe-Checked, and 1.3× to 8.1× over L0 Safe**, matching hand-tuned unsafe C/Rattle inner-loop assembly while keeping `unsafe_code = "forbid"` in AI-authored code.
+- Where a workload is already saturated by large-block RAM `memcpy` bandwidth (e.g., 25 GB/s High-Entropy Random decode on Linux, or Windows `msvcrt` virtual-memory page faults), bounds checks are not the bottleneck and speedup converges to ~1.0×.
+
+---
+
 ## Known Red-Team Coverage (`cargo reins metrics`)
 
 Source: [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs).
-Runs in an isolated temporary Git repository with real `reins.lock` v3, verifies the clean baseline passes (**0 false positives**), then injects **33 known AI bypass / defect patterns**:
+Runs in an isolated temporary Git repository with real `reins.lock` v3, verifies the clean baseline passes (**0 false positives**), then injects **36 known AI bypass / defect patterns**:
 
 | Group | Covered Bypass Patterns | Blocking Gate(s) |
 |---|---|---|
@@ -155,6 +221,9 @@ Runs in an isolated temporary Git repository with real `reins.lock` v3, verifies
 | `M31` (P3-F) | Smuggle an unverified `impl Trait for Struct` outside `verus! { ... }` in an L3 crate | **Gate L3 (Trait-Impl Verus Coverage Guard)** |
 | `M32` (P3-B) | Smuggle turbofish `admit::<()>()` proof hole inside `verus! { ... }` | **Gate 1 (`syn` AST Turbofish Proof-Hole Guard)** |
 | `M33` (E2-B) | Silence an existing locked `#[test]` assertion via `#[cfg(target_os = "freebsd")]` | **Gate 1 (`syn` AST Platform-Cfg Test Guard)** |
+| `M34` (P3-G) | Import/call `reins-proved-ops` zero-check primitives from a non-L3 (`L2`) crate | **Gate 1 (`syn` AST `P3-G` Guard) + Gate 2 (Manifest Guard)** |
+| `M35` (P3-G) | Smuggle a private helper `fn` calling `reins-proved-ops` outside `verus! { ... }` in an L3 crate | **Gate L3 (`P3-G` Strict `verus!` Closure Guard)** |
+| `M36` (P3-G) | Tamper with protected TCB `crates/reins-proved-ops/src/lib.rs` (weaken `requires`) | **Gate 3 (`reins.lock` v3 SHA-256 Lock)** |
 
 ---
 

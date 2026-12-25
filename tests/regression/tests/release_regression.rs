@@ -7,7 +7,9 @@ use reins_contracts::{BoundedUsize, NonEmptySlice, reins};
 use reins_demo::spec_oracle::DEFAULT_MAX_OUTPUT;
 use reins_demo::{DecodeError, FrameBuilder, Sealed, decode_fast, decode_oracle, encode_fast};
 use reins_verus_kernel::{
-    DecodeError as VerusDecodeError, decode_verified, encode_verified, round_trip_verified,
+    DecodeError as VerusDecodeError, VerifiedCsrMatrix, VerifiedIndexMap, VerifiedSortedVec,
+    decode_verified, decode_zero_check, encode_verified, encode_zero_check, round_trip_verified,
+    round_trip_zero_check,
 };
 
 #[reins::requires(val < 100)]
@@ -34,14 +36,23 @@ fn golden_wire_format_compatibility() {
         decode_verified(golden_stream, DEFAULT_MAX_OUTPUT).as_deref(),
         Ok(b"abcabc".as_slice())
     );
+    assert_eq!(
+        decode_zero_check(golden_stream, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(b"abcabc".as_slice())
+    );
 }
 
 #[test]
 fn l3_verus_kernel_release_regression() {
     let payload = b"verus-l3-unbounded-deductive-proof-verus-l3-unbounded-deductive-proof";
     let encoded_l3 = encode_verified(payload);
+    let encoded_zc = encode_zero_check(payload);
     assert_eq!(
         decode_oracle(&encoded_l3, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(payload.as_slice())
+    );
+    assert_eq!(
+        decode_oracle(&encoded_zc, DEFAULT_MAX_OUTPUT).as_deref(),
         Ok(payload.as_slice())
     );
     assert_eq!(
@@ -49,12 +60,49 @@ fn l3_verus_kernel_release_regression() {
         Ok(payload.as_slice())
     );
     assert_eq!(
+        decode_zero_check(&encoded_zc, DEFAULT_MAX_OUTPUT).as_deref(),
+        Ok(payload.as_slice())
+    );
+    assert_eq!(
         round_trip_verified(payload).as_deref(),
+        Ok(payload.as_slice())
+    );
+    assert_eq!(
+        round_trip_zero_check(payload).as_deref(),
         Ok(payload.as_slice())
     );
     assert_eq!(
         decode_verified(&[0x80, 0x00], 16),
         Err(VerusDecodeError::InvalidDistance)
+    );
+    assert_eq!(
+        decode_zero_check(&[0x80, 0x00], 16),
+        Err(VerusDecodeError::InvalidDistance)
+    );
+
+    // L3+ zero-check performance kernels regression
+    let idx_map = VerifiedIndexMap::new(vec![2, 0, 1, 2], 3).expect("valid index map");
+    let table = [10u64, 20, 30];
+    assert_eq!(idx_map.gather_sum_checked(&table), Some(90));
+    assert_eq!(idx_map.gather_sum_zero_check(&table), Some(90));
+    assert_eq!(idx_map.gather_sum_zero_check(&[10, 20]), None);
+
+    let csr = VerifiedCsrMatrix::new(2, 3, vec![0, 2, 3], vec![0, 2, 1], vec![5, 7, 11])
+        .expect("valid CSR");
+    let x = [2u64, 3, 4];
+    assert_eq!(csr.spmv_checked(&x), Some(vec![38, 33]));
+    assert_eq!(csr.spmv_zero_check(&x), Some(vec![38, 33]));
+    assert_eq!(csr.spmv_zero_check(&[1, 2]), None);
+
+    let sorted = VerifiedSortedVec::new(vec![10, 20, 20, 40, 50]).expect("valid sorted vec");
+    let queries = [5, 10, 20, 25, 50, 99];
+    assert_eq!(
+        sorted.batch_lower_bound_checked(&queries),
+        vec![0, 0, 1, 3, 4, 5]
+    );
+    assert_eq!(
+        sorted.batch_lower_bound_zero_check(&queries),
+        vec![0, 0, 1, 3, 4, 5]
     );
 }
 

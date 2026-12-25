@@ -372,7 +372,7 @@ pub fn decode_verified(stream: &[u8], max_output: usize) -> (res: Result<Vec<u8>
                     assert(out@.subrange(0, old_len as int) =~= out_before);
                 }
                 let ghost resized = out@;
-                out.as_mut_slice().copy_within(start..(start + match_len), old_len);
+                out.copy_within(start..(start + match_len), old_len);
                 proof {
                     assert(out@ == copy_within_result(
                         resized,

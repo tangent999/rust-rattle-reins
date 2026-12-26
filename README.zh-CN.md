@@ -132,6 +132,9 @@ cargo reins regression
 
 | 真实 3D 建模负载 | 测试平台 | `sculta-rattle` 官方 | `sculta-rattle` LTO | **`sculta-reins` (L3+)** | 加速比（vs 官方 / LTO） |
 |---|---|---:|---:|---:|---:|
+| **10.15 GiB (10.90 GB) 满上限纯计算**（24 件，3 轮） | **Windows 11** | 31.56 s *（CV 0.04%）* | 27.37 s *（CV 0.02%）* | **12.27 s** *（847.0 MiB/s）* | **2.57× / 2.23×** |
+| **10.15 GiB (10.90 GB) 满上限纯计算**（24 件，3 轮） | **WSL2 Ubuntu** | 24.35 s *（CV 0.04%）* | 19.79 s *（CV 0.20%）* | **11.07 s** *（938.8 MiB/s）* | **2.20× / 1.79×** |
+| **10.15 GiB 真实 ext4 写盘（页缓存）**（24 个实体文件） | **WSL2 Ubuntu** | 28.81 s | 23.65 s | **16.96 s** *（612.9 MiB/s）* | **1.70× / 1.39×** |
 | **10 部件超复杂 651 万面总成**（239.9 MiB OBJ，7 轮） | **Windows 11** | 944.00 ms *（CV 0.3%）* | 844.96 ms *（CV 0.4%）* | **479.19 ms** *（500.6 MiB/s）* | **1.97× / 1.76×** *（7/7）* |
 | **10 部件超复杂 651 万面总成**（239.9 MiB OBJ，7 轮） | **WSL2 Ubuntu** | 760.73 ms *（CV 1.1%）* | 637.23 ms *（CV 2.3%）* | **428.01 ms** *（560.4 MiB/s）* | **1.78× / 1.49×** *（7/7）* |
 | **Meridian 12 部件实机腕表**（176k 面，7.03 MiB，9 轮） | **WSL2 Ubuntu** | 31.27 ms | 28.13 ms | **19.54 ms** | **1.60× / 1.44×** |
@@ -141,7 +144,7 @@ cargo reins regression
 | **`benchmarks/box` 30k 盒内存格式化**（9.1 MB，10 轮） | **Win / WSL2** | 58.14 / 46.08 ms | — | **3.73 / 2.44 ms** *（3.73 GB/s）* | **15.58× / 18.90×** |
 
 - **质量与形式化保证收益**：严格 L0 Clippy 违例由 **217 处降至 0 处**；`sculta-kernel` Release x86-64 汇编实现 **0 次 `panic_bounds_check`、0 次 `unwrap_failed`、0 处 `core::fmt`**（上游对应为 9–15 / 12–15 / 88–90）；全栈通过 **Kani 13/13**、**Verus `--no-cheating` 155/155**（含流形半边孪生与欧拉示性数 $\chi = 0/2$ 定理）、**90.3%–96.2% 行覆盖率** 与 **82.8% 变异击杀率**；实测 6 项崩溃与静默数据损坏 Bug（`BrokenPipe` Panic、`ParseFloatError` Panic、非 UTF-8 参数 Panic、负数/小数齿数静默截断、负玫瑰深度反转浮雕）从上游 **6/6 复现降至 0/6**。
-- **客观权衡说明**：相较上游 615 行代码与固定 64 KiB `BufWriter` 流式输出（恒定 ~2.7 MiB RSS），`sculta-reins` 为容纳形式化证明与纯整数查表代码量增至 ~6,652 行，且当前按单零件整块缓冲于 `ProvedBuf<u8>`（峰值 RSS 约 `1.05×` 零件体积）以换取单次预留零检查写出；本机 x86-64 对照的是官方 `rustc -O` 与同参数 LTO 构建（与上游 ARM64 Rattle `--unproved` 公开数据的差异说明详见 [`docs/REPORT.md`](https://github.com/tangent999/sculta-reins/blob/main/docs/REPORT.md)）。
+- **客观权衡说明（10 GiB 级实测印证）**：单核几何与 OBJ 格式化吞吐稳态达 **847–939 MiB/s**（WSL2 下 `sphere_max`/`turn_max`/`torus_max` 单核破 **1.0 GiB/s**，CV `0.02%–0.20%`）。但相较上游 615 行代码与固定 64 KiB `BufWriter` 流式输出（恒定 ~2.6 MiB RSS），`sculta-reins` 含规格/证明/查表总计 ~6,652 行，且按单零件整块缓冲于 `ProvedBuf<u8>`（747.2 MiB 满预算单件峰值 RSS 为 749.6 MiB）。在连续 30+ GiB 强制 `fsync` 落盘打满消费级 SSD SLC 缓存（~120–236 MiB/s）后，存储带宽取代 CPU 成为硬天花板，且整块缓冲无法像流式分块那样与后台写盘重叠（完整 10 GiB 纯计算 vs 写盘/`fsync` 数据及与 ARM64 Rattle `--unproved` 的差异说明详见 [`docs/REPORT.md`](https://github.com/tangent999/sculta-reins/blob/main/docs/REPORT.md) 第 4.7 节）。
 
 ---
 

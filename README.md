@@ -189,6 +189,25 @@ Reproduce locally with `cargo run --release --package reins-metrics --bin throug
 - Where loops contain **LLVM-unhoistable data-dependent indexing, tight capacity checks, or `resize(0)` double-writes** (LZ encoding, structured JSON decoding, indirect gather, CSR SpMV, branchless binary search), **L3+ Proved Zero-Check delivers +12% to +39% pure bounds/check elimination speedup on top of L3 Safe-Checked, and 1.3× to 8.1× over L0 Safe**, matching hand-tuned unsafe C/Rattle inner-loop assembly while keeping `unsafe_code = "forbid"` in AI-authored code.
 - Where a workload is already saturated by large-block RAM `memcpy` bandwidth (e.g., 25 GB/s High-Entropy Random decode on Linux, or Windows `msvcrt` virtual-memory page faults), bounds checks are not the bottleneck and speedup converges to ~1.0×.
 
+### 4. Real-World End-to-End Case Study: [`sculta-reins`](https://github.com/tangent999/sculta-reins) vs. `sculta-rattle`
+
+To validate `rust-rattle-reins` beyond microbenchmarks, [`tangent999/sculta-reins`](https://github.com/tangent999/sculta-reins) rewrites the complete parametric 3D modeling & Meridian 01 horology geometry core of [`ShuaixinHuang/sculta-rattle`](https://github.com/ShuaixinHuang/sculta-rattle) (`ed00cbd`, 11 core CLI commands + 6 watchmaking heavy-mesh commands) under L0–L3+ governance (`sculta-parse` at **L2** + `sculta-kernel` at **L3+** with `unsafe_code = "forbid"`, pure-integer Verus-proved Dragonbox `f64` formatting, division-free bridge emission, and `reins-proved-ops` zero-check lowering).
+
+Every benchmark below asserts **100% byte-for-byte SHA-256 identity** against both upstream `sculta-rattle` official builds (`rustc -O`) and LTO-matched control builds (`opt-level=3, lto=fat, codegen-units=1`) on the same **Intel Core Ultra 7 270K Plus** (single-threaded, CPU 2 pinned; full report, raw CSV/JSON, and logs in [`sculta-reins/docs/REPORT.md`](https://github.com/tangent999/sculta-reins/blob/main/docs/REPORT.md)):
+
+| Real-World 3D Modeling Workload | Platform | `sculta-rattle` Official | `sculta-rattle` LTO | **`sculta-reins` (L3+)** | Speedup (vs Off / LTO) |
+|---|---|---:|---:|---:|---:|
+| **10-Part Ultra-Complex Assembly** (6.51M tris, 239.9 MiB OBJ, 7 rounds) | **Windows 11** | 944.00 ms *(CV 0.3%)* | 844.96 ms *(CV 0.4%)* | **479.19 ms** *(500.6 MiB/s)* | **1.97× / 1.76×** *(7/7)* |
+| **10-Part Ultra-Complex Assembly** (6.51M tris, 239.9 MiB OBJ, 7 rounds) | **WSL2 Ubuntu** | 760.73 ms *(CV 1.1%)* | 637.23 ms *(CV 2.3%)* | **428.01 ms** *(560.4 MiB/s)* | **1.78× / 1.49×** *(7/7)* |
+| **Meridian 12-Part Watch Assembly** (176k tris, 7.03 MiB OBJ, 9 rounds) | **WSL2 Ubuntu** | 31.27 ms | 28.13 ms | **19.54 ms** | **1.60× / 1.44×** |
+| **Official 22-Case `cases.txt` Sum** (15 rounds, `meter`) | **WSL2 Ubuntu** | 32.31 ms | 28.12 ms | **20.35 ms** | **1.59× / 1.38×** *(18/22)* |
+| **Meridian Horology 7 Heavy Meshes Sum** (19.4 MB, 9 rounds) | **WSL2 Ubuntu** | 60.84 ms | 52.76 ms | **32.00 ms** | **1.90× / 1.65×** *(7/7)* |
+| **4096-gon Convex `extrude`** ($O(N^2) \to O(N)$) | **WSL2 Ubuntu** | 30.84 ms | 29.66 ms | **2.26 ms** | **13.63× / 13.11×** |
+| **`benchmarks/box` 30k Memory OBJ Format** (9.1 MB, 10 rounds) | **Win / WSL2** | 58.14 / 46.08 ms | — | **3.73 / 2.44 ms** *(3.73 GB/s)* | **15.58× / 18.90×** |
+
+- **Assurance & Code Quality Impact**: L0 Clippy `forbid` violations dropped from **217 → 0**; Release x86-64 assembly in `sculta-kernel` achieved **0 `panic_bounds_check`**, **0 `unwrap_failed`**, and **0 `core::fmt`** (vs. 9–15 / 12–15 / 88–90 in upstream); formal verification passed **13/13 Kani** (`-Z function-contracts`), **155/155 Verus** (`--no-cheating`, including manifold half-edge twin & Euler characteristic $\chi = 0/2$ proofs), **90.3%–96.2% line coverage**, and **82.8% mutation kill score**; live bug/crash probes dropped from **6/6 reproduced** in upstream (`BrokenPipe` panic, `ParseFloatError` panic, non-UTF-8 arg panic, silent `-5`/`3.9` flute truncation, and inverted `-0.5` rose depth) to **0/6** in `sculta-reins`.
+- **Honest Trade-Offs**: Compared to upstream's 615-LOC streaming 64 KiB `BufWriter` implementation (~2.7 MiB flat RSS), `sculta-reins` carries higher source volume (~6,652 LOC including proofs/tables/tests) and buffers per-part OBJ output in `ProvedBuf<u8>` (linear RSS ~1.05× part size) to achieve single-reservation zero-check writes. Local x86-64 baselines compare against official `rustc -O` and LTO-matched builds (see [`docs/REPORT.md`](https://github.com/tangent999/sculta-reins/blob/main/docs/REPORT.md) for ARM64 Rattle `--unproved` context).
+
 ---
 
 ## Known Red-Team Coverage (`cargo reins metrics`)

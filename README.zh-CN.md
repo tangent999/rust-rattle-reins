@@ -124,6 +124,25 @@ cargo reins regression
 - 在存在 **LLVM 无法外提的数据依赖索引、密集容量检查或 `resize(0)` 双写** 的内核中（LZ 编码、结构化 JSON 解码、间接查表 Gather、CSR 稀疏矩阵乘、无分支二分查找），L3+ 已证零检查在 L3 有检查基线上再压出 **+12%～+39% 的纯去检查提速**，相对 L0 安全代码整体达到 **1.3×～8.1×**，内层汇编已逼近手写 C / Rattle 的零检查指令序列，且 AI 内核 crate 仍维持 `unsafe_code = "forbid"`。
 - 在已被大块内存拷贝带宽吃满的场景（如 Linux 下 25 GB/s 的高熵随机解码或 Windows 堆分配/缺页瓶颈），瓶颈不在越界检查，提速收敛至约 1.0×。
 
+### 4. 真实工程端到端实战案例：[`sculta-reins`](https://github.com/tangent999/sculta-reins) vs. `sculta-rattle`
+
+为在微基准之外验证真实业务场景的端到端收益，[`tangent999/sculta-reins`](https://github.com/tangent999/sculta-reins) 使用本框架的 L0–L3+ 治理体系完整重写了 3D 建模引擎 [`ShuaixinHuang/sculta-rattle`](https://github.com/ShuaixinHuang/sculta-rattle)（`ed00cbd`）的全部核心建模（11 项 CLI 命令）与 Meridian 01 钟表重型网格模块（6 项命令）：`sculta-parse` 采用 **L2 Kani 契约证明**，`sculta-kernel` 采用 **L3+ Verus 无界演绎证明**（保持 `unsafe_code = "forbid"`，内置纯整数 Dragonbox 浮点格式化、无除法桥接循环，并通过 `reins-proved-ops` 消除热循环边界与扩容检查）。
+
+以下所有实测均在同一台 **Intel Core Ultra 7 270K Plus** 上单线程绑核（CPU 2）交替轮换执行，且全部输出通过 **100% 逐字节 SHA-256 一致性校验**，同时对照上游官方参数（`rustc -O`）与同优化参数 LTO 控制组（`opt-level=3, lto=fat, codegen-units=1`；完整报告、原始 CSV/JSON 与证明日志见 [`sculta-reins/docs/REPORT.md`](https://github.com/tangent999/sculta-reins/blob/main/docs/REPORT.md)）：
+
+| 真实 3D 建模负载 | 测试平台 | `sculta-rattle` 官方 | `sculta-rattle` LTO | **`sculta-reins` (L3+)** | 加速比（vs 官方 / LTO） |
+|---|---|---:|---:|---:|---:|
+| **10 部件超复杂 651 万面总成**（239.9 MiB OBJ，7 轮） | **Windows 11** | 944.00 ms *（CV 0.3%）* | 844.96 ms *（CV 0.4%）* | **479.19 ms** *（500.6 MiB/s）* | **1.97× / 1.76×** *（7/7）* |
+| **10 部件超复杂 651 万面总成**（239.9 MiB OBJ，7 轮） | **WSL2 Ubuntu** | 760.73 ms *（CV 1.1%）* | 637.23 ms *（CV 2.3%）* | **428.01 ms** *（560.4 MiB/s）* | **1.78× / 1.49×** *（7/7）* |
+| **Meridian 12 部件实机腕表**（176k 面，7.03 MiB，9 轮） | **WSL2 Ubuntu** | 31.27 ms | 28.13 ms | **19.54 ms** | **1.60× / 1.44×** |
+| **官方 22 组 `cases.txt` 耗时之和**（15 轮，`meter`） | **WSL2 Ubuntu** | 32.31 ms | 28.12 ms | **20.35 ms** | **1.59× / 1.38×** *（18/22）* |
+| **Meridian 钟表 7 组重型网格之和**（19.4 MB，9 轮） | **WSL2 Ubuntu** | 60.84 ms | 52.76 ms | **32.00 ms** | **1.90× / 1.65×** *（7/7）* |
+| **4096 边形凸多边形 `extrude`**（$O(N^2) \to O(N)$） | **WSL2 Ubuntu** | 30.84 ms | 29.66 ms | **2.26 ms** | **13.63× / 13.11×** |
+| **`benchmarks/box` 30k 盒内存格式化**（9.1 MB，10 轮） | **Win / WSL2** | 58.14 / 46.08 ms | — | **3.73 / 2.44 ms** *（3.73 GB/s）* | **15.58× / 18.90×** |
+
+- **质量与形式化保证收益**：严格 L0 Clippy 违例由 **217 处降至 0 处**；`sculta-kernel` Release x86-64 汇编实现 **0 次 `panic_bounds_check`、0 次 `unwrap_failed`、0 处 `core::fmt`**（上游对应为 9–15 / 12–15 / 88–90）；全栈通过 **Kani 13/13**、**Verus `--no-cheating` 155/155**（含流形半边孪生与欧拉示性数 $\chi = 0/2$ 定理）、**90.3%–96.2% 行覆盖率** 与 **82.8% 变异击杀率**；实测 6 项崩溃与静默数据损坏 Bug（`BrokenPipe` Panic、`ParseFloatError` Panic、非 UTF-8 参数 Panic、负数/小数齿数静默截断、负玫瑰深度反转浮雕）从上游 **6/6 复现降至 0/6**。
+- **客观权衡说明**：相较上游 615 行代码与固定 64 KiB `BufWriter` 流式输出（恒定 ~2.7 MiB RSS），`sculta-reins` 为容纳形式化证明与纯整数查表代码量增至 ~6,652 行，且当前按单零件整块缓冲于 `ProvedBuf<u8>`（峰值 RSS 约 `1.05×` 零件体积）以换取单次预留零检查写出；本机 x86-64 对照的是官方 `rustc -O` 与同参数 LTO 构建（与上游 ARM64 Rattle `--unproved` 公开数据的差异说明详见 [`docs/REPORT.md`](https://github.com/tangent999/sculta-reins/blob/main/docs/REPORT.md)）。
+
 ---
 
 ## 已知红队绕过覆盖（`cargo reins metrics`）

@@ -1,6 +1,6 @@
 # Local delivery with Reins
 
-Install with `cargo install cargo-reins --version 0.4.0 --locked`.
+Install with `cargo install cargo-reins --version 0.4.1 --locked`.
 Confirm `cargo reins --version` outside the Reins repository. Install the same
 version in WSL when using WSL gates. For an existing 0.2.x baseline, review
 the migration and preserve user files. Never rerun init to bypass a failure.
@@ -8,6 +8,27 @@ the migration and preserve user files. Never rerun init to bypass a failure.
 Read the project's AGENTS.md first. Run commands at the Cargo root. Use a local Git
 checkout. A remote and GitHub Actions are optional. Human approval owns the scope,
 test oracle, rules, trusted primitives and baseline.
+
+## Where verification runs
+
+Run `cargo reins doctor` to see the platform and tools for each planned check.
+On Windows, `verify` uses WSL for Kani. The Windows GNU build also uses WSL
+for coverage and mutation testing. The MSVC build uses WSL for those two
+steps when `REINS_WSL` is set. Install the same CLI version in both environments
+and rerun `verify` after upgrading.
+
+Linux and WSL need `/usr/bin/prlimit` from util-linux. Reins chooses 1–3
+workers and limits virtual address space to 512–2048 MiB per Cargo test
+executable, including the unmutated baseline. Compilers, the whole VM and
+native Windows tests have no such cap. Use the native Linux target without
+a custom runner. Rust allocation failures earn no detection credit. Timeouts
+retain their existing score.
+
+An interrupted run or an allocation failure that leaves the verdict uncertain
+returns `incomplete` (exit 2). A confirmed score below policy returns `failed`
+(exit 1). Neither authorizes delivery. Use `cargo reins report` for the last
+result and open the listed `mutants.log` for details. Earlier proofs remain
+visible. Release cases waiting for verification are marked pending in JSON.
 
 ## Before modifying behavior
 

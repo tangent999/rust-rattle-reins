@@ -11,12 +11,24 @@ import tempfile
 home = Path.home()
 os.environ.update(PATH=str(home / ".cargo/bin") + os.pathsep + os.environ["PATH"],
                   CARGO_BUILD_JOBS="3", RAYON_NUM_THREADS="3", CARGO_ENCODED_RUSTFLAGS="")
-gate = sys.argv[1]
+gate, version = sys.argv[1:3]
 if gate not in ("kani", "coverage", "mutants"):
     sys.exit("Unsupported WSL gate")
-if len(sys.argv) == 3 and sys.argv[2] == "probe":
+
+def check_supervisor(cli):
+    if gate == "mutants":
+        actual = subprocess.check_output([cli, "--version"], text=True).strip()
+        if actual != f"cargo-reins {version}":
+            sys.exit(f"WSL has {actual}. In WSL run cargo install cargo-reins --locked --version ={version}")
+        print(actual, flush=True)
+
+if len(sys.argv) == 4 and sys.argv[3] == "probe":
     if not (Path("crates/cargo-reins/Cargo.toml").is_file() or (home / ".cargo/bin/cargo-reins").is_file()):
         sys.exit("Install cargo-reins inside WSL before using this project")
+    if not Path("crates/cargo-reins/Cargo.toml").is_file():
+        check_supervisor(home / ".cargo/bin/cargo-reins")
+    if gate == "mutants" and not os.access("/usr/bin/prlimit", os.X_OK):
+        sys.exit("Install util-linux in WSL for /usr/bin/prlimit")
     print(subprocess.check_output(["rustc", "-vV"], text=True).strip(), flush=True)
     command = "llvm-cov" if gate == "coverage" else gate
     sys.exit(subprocess.call(["cargo", command, "--version"]))
@@ -45,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix="reins-") as location:
         if not cli.is_file():
             sys.exit("WSL cargo-reins not installed in ~/.cargo/bin")
     print("WSL / Linux", subprocess.check_output(["rustc", "-vV"], text=True).strip(), flush=True)
+    check_supervisor(cli)
     result = subprocess.run([cli, gate], cwd=root)
     if any(digest(root / name) != expected for name, expected in files.items()):
         sys.exit("Snapshot changed during WSL verification")

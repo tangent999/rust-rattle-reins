@@ -132,7 +132,8 @@ fn wsl(root: &Path, gate: &str, inputs: Option<&Inputs>) -> Result<Output, Strin
             "target/reins/bridge-{}-{gate}/wsl.py",
             std::process::id()
         ))
-        .arg(gate);
+        .arg(gate)
+        .arg(crate::VERSION);
     if inputs.is_none() {
         cmd.arg("probe");
     }
@@ -175,7 +176,10 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
                 if out.status.success() {
                     String::from_utf8_lossy(&out.stdout).trim().to_string()
                 } else {
-                    "unavailable".into()
+                    format!(
+                        "{}\nWSL tool unavailable",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    )
                 }
             ));
         } else if name == "verus" {
@@ -194,6 +198,11 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
         } else if matches!(name, "coverage" | "mutants" | "kani") {
             let tool = if name == "coverage" { "llvm-cov" } else { name };
             *v.slot(name)? = json!(probe(cargo_command(root).args([tool, "--version"])));
+            if name == "mutants" && cfg!(target_os = "linux") {
+                *v.slot("prlimit")? = json!(probe(
+                    Command::new(crate::mutation::PRLIMIT).arg("--version")
+                ));
+            }
         }
     }
     Ok(v)
@@ -290,12 +299,41 @@ fn build_environment() -> Result<String, String> {
     fingerprint(&options)
 }
 
+// Preserve verified package evidence even if a later gate prevents delivery.
+fn record_pending(spec: &crate::specification::Spec, data: &mut Value) -> Result<(), String> {
+    let mut rows = crate::specification::rows(spec, data);
+    for row in &mut rows {
+        let pending = row.slot("gaps")?.take();
+        *row.slot("gaps")? = json!([]);
+        *row.slot("pending")? = pending;
+    }
+    *data.slot("requirements")? = json!(rows);
+    Ok(())
+}
+
+fn platform(gate: &str) -> &'static str {
+    if linux(gate) {
+        "WSL/Linux"
+    } else {
+        env::consts::OS
+    }
+}
+
+fn mutation_status(exit: Option<i32>, log: &str) -> &'static str {
+    match exit {
+        Some(0) => "passed",
+        Some(1) if log.contains("L1 mutation testing gate FAILED") => "failed",
+        _ => "incomplete",
+    }
+}
+
 fn gate_run(
     ws: &WorkspaceInfo,
     opts: &Options,
     dir: &Path,
     files: &Inputs,
     report: &mut Value,
+    spec: Option<&crate::specification::Spec>,
 ) -> Result<(), String> {
     if opts.allow_spec_edit || opts.in_diff.is_some() {
         return Err("Formal verification forbids scope or baseline overrides".into());
@@ -308,7 +346,7 @@ fn gate_run(
         let missing = tools
             .iter()
             .filter(|(_, v)| v.as_str().is_some_and(|s| s.ends_with("unavailable")))
-            .map(|(name, _)| name.as_str())
+            .map(|(name, detail)| format!("{name} ({})", detail.as_str().unwrap_or("unavailable")))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
             return Err(format!(
@@ -383,18 +421,44 @@ fn gate_run(
         {
             status = "incomplete";
         }
+        if gate == "mutants" {
+            status = mutation_status(out.status.code(), &log);
+        }
         let details: Vec<_> = log
             .lines()
             .filter(|s| {
                 s.contains(" OK (")
                     || s.contains(" SKIP (")
                     || s.contains("Summary (")
+                    || s.contains("Mutation limits:")
                     || s.contains("successfully verified")
                     || s.contains("verification results::")
             })
             .collect();
-        report.slot("steps")?.as_array_mut().ok_or("missing steps")?.push(json!({"name":gate,"platform":if linux(gate){"WSL/Linux"}else{env::consts::OS},"status":status,"exit":out.status.code(),"proof_count":count,"log":path,"summary":details}));
+        report
+            .slot("steps")?
+            .as_array_mut()
+            .ok_or("missing steps")?
+            .push(json!({
+                "name": gate, "platform": platform(gate), "status": status,
+                "exit": out.status.code(), "proof_count": count, "log": path, "summary": details
+            }));
         if status != "passed" {
+            if gate == "mutants" {
+                let diagnosis = if status == "failed" {
+                    "score_below_policy"
+                } else if log.contains("Mutation score inconclusive") {
+                    "allocation_failure"
+                } else {
+                    "interrupted"
+                };
+                *report.slot("mutation_issue")? = json!(diagnosis);
+                return Err(format!(
+                    "{status} mutants ({diagnosis}, {}). {}",
+                    out.status,
+                    path.display()
+                ));
+            }
             return Err(format!(
                 "{status} {gate}: {}\n{}",
                 path.display(),
@@ -412,7 +476,9 @@ fn gate_run(
             return Err(format!("incomplete Inputs changed during {gate}"));
         }
     }
-    deliver(ws, dir, report)?;
+    *report.slot("delivery_status")? = json!("started");
+    deliver(ws, dir, report, spec)?;
+    *report.slot("delivery_status")? = json!("completed");
     if let Some(base) = &opts.baseline {
         check_baseline(&ws.root, base).map_err(|e| format!("incomplete {e}"))?;
     }
@@ -422,7 +488,12 @@ fn gate_run(
     Ok(())
 }
 
-fn deliver(ws: &WorkspaceInfo, dir: &Path, report: &mut Value) -> Result<(), String> {
+fn deliver(
+    ws: &WorkspaceInfo,
+    dir: &Path,
+    report: &mut Value,
+    spec: Option<&crate::specification::Spec>,
+) -> Result<(), String> {
     let out = cargo_command(&ws.root)
         .args([
             "build",
@@ -482,11 +553,11 @@ fn deliver(ws: &WorkspaceInfo, dir: &Path, report: &mut Value) -> Result<(), Str
         fs::copy(path, &output).map_err(err)?;
         *report.slot("artifacts")?.slot(name)? = json!({"path":output,"sha256":hash(&output)?});
     }
-    if let Some(spec) = crate::specification::load(&ws.root.join(crate::specification::FILE))? {
+    if let Some(spec) = spec {
         let mut evidence = Vec::new();
-        let outcome = crate::evidence::cases(&spec, dir, report.field("artifacts"), &mut evidence);
+        let outcome = crate::evidence::cases(spec, dir, report.field("artifacts"), &mut evidence);
         *report.slot("cases")? = json!(evidence);
-        let rows = crate::specification::rows(&spec, report);
+        let rows = crate::specification::rows(spec, report);
         *report.slot("requirements")? = json!(rows);
         outcome?;
         if rows
@@ -533,6 +604,11 @@ fn display(v: &Value, opts: &Options) {
     );
     println!("{} {}", opts.tr("Plan", "计划"), v.field("plan"));
     if opts.command == "doctor" {
+        println!(
+            "{} {}",
+            opts.tr("Execution", "执行环境"),
+            v.field("execution")
+        );
         if let Some(tools) = v.field("tools").as_object() {
             for (name, tool) in tools {
                 println!("  {name:<12} {}", tool.as_str().unwrap_or("—"));
@@ -552,16 +628,49 @@ fn display(v: &Value, opts: &Options) {
                 for item in items.iter().filter_map(Value::as_str).filter(|line| {
                     line.contains("package ")
                         || line.contains("lines ")
+                        || line.contains("Mutation limits:")
                         || line.contains("Summary (")
                 }) {
-                    println!("    {}", item.trim());
+                    let line = item.trim();
+                    if opts.zh && line.starts_with("Mutation limits:") {
+                        println!(
+                            "    {}",
+                            line.replace("Mutation limits: jobs=", "变异测试并发数 ")
+                                .replace(
+                                    ", address_space_mib=",
+                                    "，每个 Linux 测试进程的地址空间上限 "
+                                )
+                                .replace(" per Linux test process", " MiB")
+                        );
+                    } else if opts.zh && line.starts_with("Summary (") {
+                        println!(
+                            "    {}",
+                            line.replace("Summary (", "变异汇总 (")
+                                .replace("caught=", "捕获=")
+                                .replace("missed=", "漏检=")
+                                .replace("timeout=", "超时=")
+                                .replace("allocation_failures=", "分配失败=")
+                                .replace("unviable=", "无法编译=")
+                                .replace("score ", "得分 ")
+                                .replace("(min ", "(最低 ")
+                        );
+                    } else {
+                        println!("    {line}");
+                    }
                 }
             }
         }
     }
-    crate::specification::display(v, opts);
-    if let Some(reason) = v.field("reason").as_str() {
-        println!("{reason}");
+    if v.field("delivery_status") == "not_run" {
+        println!(
+            "{}",
+            opts.tr(
+                "Release cases pending. Earlier checks are listed above.",
+                "交付样例尚未执行，已完成的检查见上方。"
+            )
+        );
+    } else {
+        crate::specification::display(v, opts);
     }
     if text("status") == "passed" {
         if let Some(artifacts) = v.field("artifacts").as_object() {
@@ -602,6 +711,44 @@ fn display(v: &Value, opts: &Options) {
         for note in notes.iter().filter_map(Value::as_str) {
             println!("  {note}");
         }
+    }
+}
+
+fn failure(v: &Value, opts: &Options) -> String {
+    let incomplete = v.field("status") == "incomplete";
+    let prefix = if incomplete { "incomplete" } else { "failed" };
+    if let Some(issue) = v.field("mutation_issue").as_str()
+        && let Some(step) = v.field("steps").as_array().and_then(|a| a.last())
+    {
+        let msg = match issue {
+            "score_below_policy" => opts.tr(
+                "Mutation score below policy or no testable mutants.",
+                "变异得分未达标或没有可测试的变异。",
+            ),
+            "allocation_failure" => opts.tr(
+                "Allocation failures prevented a conclusive score. Check memory and the test log.",
+                "内存分配失败影响了评分，请检查可用内存和测试日志。",
+            ),
+            _ => opts.tr(
+                "Mutation run interrupted. Check available memory, the baseline tests and runner logs.",
+                "变异测试中断，请检查可用内存、原版测试和运行日志。",
+            ),
+        };
+        return format!(
+            "{prefix} {msg} ({} {})\n{}",
+            opts.tr("exit", "退出码"),
+            step.field("exit"),
+            step.field("log").as_str().unwrap_or("—")
+        );
+    }
+    let reason = v
+        .field("reason")
+        .as_str()
+        .unwrap_or("No current verification");
+    if incomplete && !reason.starts_with("incomplete") {
+        format!("incomplete {reason}")
+    } else {
+        reason.to_owned()
     }
 }
 
@@ -680,12 +827,12 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
         if let Err(e) = state {
             *data.slot("status")? = json!("incomplete");
             *data.slot("reason")? = json!(e);
+            *data.slot("mutation_issue")? = Value::Null;
         }
         display(&data, opts);
         return match data.field("status").as_str() {
             Some("passed") => Ok(()),
-            Some("failed") => Err("The latest acceptance failed".into()),
-            _ => Err("incomplete: verify again".into()),
+            _ => Err(failure(&data, opts)),
         };
     }
     let cfg = ReinsConfig::load(ws)?;
@@ -704,6 +851,7 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
     let mut data = json!({
         "schema": 2, "version": crate::VERSION, "host": format!("{}-{}",env::consts::ARCH,env::consts::OS),
         "packages": packages, "excluded": excluded, "plan": gates,
+        "execution":gates.iter().map(|g|(*g,platform(g))).collect::<BTreeMap<_,_>>(),
         "tools": tools(&ws.root,&gates)?, "steps": [], "status": "incomplete",
         "artifacts": {}, "cases": [], "baseline":opts.baseline.as_ref().map_or("project",|_|"external lock"),
         "isolated":false, "profile":"release", "features":"Cargo defaults",
@@ -721,7 +869,10 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
                 .any(|v| v.as_str().is_some_and(|s| s.ends_with("unavailable")))
         }) {
             return Err(
-                "incomplete Missing tools. Check the tool paths or WSL installation.".into(),
+                opts.tr(
+                    "incomplete Required tools unavailable. Check the tool paths or WSL installation.",
+                    "incomplete 所需工具不可用，请检查工具路径或 WSL 安装情况。",
+                ).into(),
             );
         }
         return Ok(());
@@ -736,8 +887,15 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
             serde_json::to_vec_pretty(&files).map_err(err)?,
         )
         .map_err(err)?;
-        crate::specification::prepare(ws, &cfg, &mut data)?;
-        gate_run(ws, opts, &dir, &files, &mut data)
+        let spec = crate::specification::prepare(ws, &cfg, &mut data)?;
+        *data.slot("delivery_status")? = json!("not_run");
+        let run = gate_run(ws, opts, &dir, &files, &mut data, spec.as_ref());
+        if let Some(spec) = &spec
+            && data.field("delivery_status") == "not_run"
+        {
+            record_pending(spec, &mut data)?;
+        }
+        run
     });
     match &result {
         Ok(()) => *data.slot("status")? = json!("passed"),
@@ -757,12 +915,50 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
         fs::write(success, content).map_err(err)?;
     }
     display(&data, opts);
-    result
+    result.map_err(|_| failure(&data, opts))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_mutations_do_not_imply_a_low_score() {
+        let noise = "MISSED example\nTIMEOUT example\nINFO Auto-set test timeout to 20s";
+        assert_eq!(mutation_status(Some(15), noise), "incomplete");
+        assert_eq!(mutation_status(None, noise), "incomplete");
+        assert_eq!(mutation_status(Some(2), noise), "incomplete");
+        assert_eq!(mutation_status(Some(0), noise), "passed");
+        assert_eq!(
+            mutation_status(Some(1), "L1 mutation testing gate FAILED"),
+            "failed"
+        );
+    }
+
+    #[test]
+    fn prior_proofs_stay_visible_while_release_cases_wait() {
+        let spec: crate::specification::Spec = toml::from_str(
+            r#"
+            [[requirement]]
+            id="plate"
+            title="Plate export"
+            inputs="Mesh"
+            errors="None"
+            tolerance="Exact"
+            resources="No claim"
+            performance="No claim"
+            cases=["export"]
+            proof="mesh::exec::index"
+            "#,
+        )
+        .expect("fixture");
+        let mut report = json!({"steps":[{"name":"verus","status":"passed","summary":[" OK (Verus package mesh: 157 verified)"]},{"name":"mutants","status":"incomplete"}]});
+        record_pending(&spec, &mut report).expect("pending");
+        let row = &report["requirements"][0];
+        assert_eq!(row["pending"], json!(["export"]));
+        assert_eq!(row["evidence"][0]["kind"], "deductive");
+        assert_eq!(row["gaps"], json!([]));
+    }
+
     #[test]
     fn static_inventory_does_not_count_as_proof() {
         assert_eq!(proof_count("kani", "21 Kani harness(es)"), Some(0));

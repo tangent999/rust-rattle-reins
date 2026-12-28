@@ -8,3 +8,5 @@ This directory separates two distinct kinds of test suites:
 | [`tests/regression/`](regression/) | **Release regression suite** verifying end-to-end crate behavior, CLI governance gates, and backward-compatible wire formats before cutting a release. | `cargo reins regression` |
 
 Run `python tests/local_acceptance.py PATH_TO_CARGO_REINS` for isolated CLI, module and report checks. [中文](README.zh-CN.md)
+
+On Linux or WSL with cargo-mutants and util-linux, run `python3 tests/mutation_limits.py target/debug/cargo-reins` after building the CLI. It checks real allocation failures, low scores and bilingual report replay.

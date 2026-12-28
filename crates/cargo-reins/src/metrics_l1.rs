@@ -66,6 +66,7 @@ struct MissedMutant {
 #[derive(Debug, Clone)]
 struct MutantsSummary {
     caught: usize,
+    allocation_failures: usize,
     missed: usize,
     timeout: usize,
     unviable: usize,
@@ -76,7 +77,9 @@ impl MutantsSummary {
     fn score_pct(&self) -> f64 {
         // Infinite loops killed by test timeouts count as detected mutants.
         let detected = self.caught.saturating_add(self.timeout);
-        let tested = detected.saturating_add(self.missed);
+        let tested = detected
+            .saturating_add(self.missed)
+            .saturating_add(self.allocation_failures);
         pct_usize(detected, tested)
     }
 }
@@ -204,7 +207,10 @@ fn parse_llvm_cov_summary(
     })
 }
 
-fn parse_mutants_outcomes(json_bytes: &[u8]) -> Result<MutantsSummary, String> {
+fn parse_mutants_outcomes(
+    json_bytes: &[u8],
+    logs: Option<&Path>,
+) -> Result<MutantsSummary, String> {
     let root: JsonValue = serde_json::from_slice(json_bytes)
         .map_err(|err| format!("Failed to parse `outcomes.json`: {err}"))?;
 
@@ -214,26 +220,50 @@ fn parse_mutants_outcomes(json_bytes: &[u8]) -> Result<MutantsSummary, String> {
         .ok_or_else(|| String::from("`outcomes.json` missing `outcomes` array"))?;
 
     let mut caught: usize = 0;
+    let mut allocation_failures: usize = 0;
     let mut missed: usize = 0;
     let mut timeout: usize = 0;
     let mut unviable: usize = 0;
     let mut missed_details = Vec::new();
+    let mut baseline = false;
 
     for item in outcomes {
-        let Some(summary) = item.get("summary").and_then(JsonValue::as_str) else {
-            continue;
-        };
+        let summary = item
+            .get("summary")
+            .and_then(JsonValue::as_str)
+            .ok_or("Missing mutation outcome")?;
         // Skip the baseline unmutated test run entry (`scenario == "Baseline"`).
         if item
             .get("scenario")
             .and_then(JsonValue::as_str)
             .is_some_and(|s| s == "Baseline")
         {
+            if summary != "Success" {
+                return Err("Unmutated baseline did not pass".into());
+            }
+            baseline = true;
             continue;
         }
 
         match summary {
-            "CaughtMutant" => caught = caught.saturating_add(1),
+            "CaughtMutant" => {
+                if let Some(dir) = logs
+                    && crate::mutation::allocation_failed(
+                        dir,
+                        item.get("log_path")
+                            .and_then(JsonValue::as_str)
+                            .ok_or("Missing test log path")?,
+                    )?
+                {
+                    allocation_failures = allocation_failures.saturating_add(1);
+                    println!(
+                        "  Allocation failure (no detection credit): {}",
+                        item.get("log_path").unwrap_or(&JsonValue::Null)
+                    );
+                } else {
+                    caught = caught.saturating_add(1);
+                }
+            }
             "MissedMutant" => {
                 missed = missed.saturating_add(1);
                 if let Some(mutant) = item.get("scenario").and_then(|s| s.get("Mutant")) {
@@ -266,12 +296,15 @@ fn parse_mutants_outcomes(json_bytes: &[u8]) -> Result<MutantsSummary, String> {
             }
             "Timeout" => timeout = timeout.saturating_add(1),
             "Unviable" => unviable = unviable.saturating_add(1),
-            _ => {}
+            _ => return Err(format!("Unexpected mutation outcome: {summary}")),
         }
     }
-
+    if !baseline {
+        return Err("Missing unmutated baseline".into());
+    }
     Ok(MutantsSummary {
         caught,
+        allocation_failures,
         missed,
         timeout,
         unviable,
@@ -422,6 +455,7 @@ pub(crate) fn run_mutants_gate(
 
     let targets = select_l1_targets(ws, cfg);
     let mut failures = Vec::new();
+    let mut inconclusive = Vec::new();
     let out_base: PathBuf = ws.root.join("target").join("reins-mutants");
     fs::create_dir_all(&out_base)
         .map_err(|err| format!("Failed to create `{}`: {err}", out_base.display()))?;
@@ -451,10 +485,9 @@ pub(crate) fn run_mutants_gate(
         );
 
         let mut cmd = cargo_command(&ws.root);
+        cmd.arg("mutants");
+        crate::mutation::configure(&mut cmd)?;
         cmd.args([
-            "mutants",
-            "--jobs",
-            "3",
             "--package",
             &member.name,
             "--output",
@@ -476,7 +509,7 @@ pub(crate) fn run_mutants_gate(
 
         let status = cmd.status().map_err(|err| {
             format!(
-                "Failed to invoke `cargo mutants` for `{}`: {err}",
+                "incomplete Failed to invoke `cargo mutants` for `{}`: {err}",
                 member.name
             )
         })?;
@@ -486,7 +519,7 @@ pub(crate) fn run_mutants_gate(
         let code = status.code().unwrap_or(1);
         if code != 0 && code != 2 && code != 3 {
             return Err(format!(
-                "`cargo mutants` aborted for `{}` with exit status {status} (baseline tests or build failed)",
+                "incomplete Mutation run aborted for {} ({status}). Check the baseline and tool log.",
                 member.name
             ));
         }
@@ -494,13 +527,16 @@ pub(crate) fn run_mutants_gate(
         let outcomes_path = pkg_out.join("mutants.out").join("outcomes.json");
         let raw = fs::read(&outcomes_path).map_err(|err| {
             format!(
-                "Failed to read `{}` after `cargo mutants`: {err}",
+                "incomplete Failed to read `{}` after `cargo mutants`: {err}",
                 outcomes_path.display()
             )
         })?;
-        let summary = parse_mutants_outcomes(&raw)?;
+        let summary = parse_mutants_outcomes(&raw, outcomes_path.parent())
+            .map_err(|e| format!("incomplete {e}"))?;
         let detected = summary.caught.saturating_add(summary.timeout);
-        let tested = detected.saturating_add(summary.missed);
+        let tested = detected
+            .saturating_add(summary.missed)
+            .saturating_add(summary.allocation_failures);
 
         if tested == 0 {
             if in_diff.is_some() {
@@ -519,11 +555,12 @@ pub(crate) fn run_mutants_gate(
 
         let score = summary.score_pct();
         println!(
-            "  Summary (`{}`): caught={}, missed={}, timeout={}, unviable={} -> score {:.1}% (min {:.1}%)",
+            "  Summary (`{}`): caught={}, missed={}, timeout={}, allocation_failures={}, unviable={} -> score {:.1}% (min {:.1}%)",
             member.name,
             summary.caught,
             summary.missed,
             summary.timeout,
+            summary.allocation_failures,
             summary.unviable,
             score,
             cfg.l1.min_mutation_score
@@ -539,7 +576,13 @@ pub(crate) fn run_mutants_gate(
             }
         }
 
-        if score < cfg.l1.min_mutation_score {
+        if score < cfg.l1.min_mutation_score
+            && summary.allocation_failures > 0
+            && pct_usize(detected.saturating_add(summary.allocation_failures), tested)
+                >= cfg.l1.min_mutation_score
+        {
+            inconclusive.push(member.name.as_str());
+        } else if score < cfg.l1.min_mutation_score {
             failures.push(format!(
                 "  - `{}`: mutation score {:.1}% ({}/{}) < required {:.1}%",
                 member.name, score, detected, tested, cfg.l1.min_mutation_score
@@ -556,6 +599,13 @@ pub(crate) fn run_mutants_gate(
         return Err(format!(
             "L1 mutation testing gate FAILED:\n{}",
             failures.join("\n")
+        ));
+    }
+
+    if !inconclusive.is_empty() {
+        return Err(format!(
+            "incomplete Mutation score inconclusive for {} due to allocation failures",
+            inconclusive.join(", ")
         ));
     }
 
@@ -611,7 +661,7 @@ mod tests {
             ]
         }"#;
 
-        let summary = parse_mutants_outcomes(sample).expect("parse outcomes");
+        let summary = parse_mutants_outcomes(sample, None).expect("parse outcomes");
         assert_eq!(summary.caught, 2);
         assert_eq!(summary.missed, 1);
         assert_eq!(summary.unviable, 1);

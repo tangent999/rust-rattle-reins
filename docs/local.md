@@ -1,140 +1,54 @@
-# Local delivery with Reins
+# Local verification
 
-Install with `cargo install cargo-reins --version 0.5.0 --locked`.
-Confirm `cargo reins --version` outside the Reins repository. Install the same
-version in WSL when using WSL gates. For an existing 0.2.x baseline, review
-the migration and preserve user files. Never rerun init to bypass a failure.
+[简体中文](local.zh-CN.md) · [Guide index](README.md)
 
-Read the project's AGENTS.md first. Run commands at the Cargo root. Use a local Git
-checkout. A remote and GitHub Actions are optional. Human approval owns the scope,
-test oracle, rules, trusted primitives and baseline.
+## 1. Install the supervisor
 
-## Where verification runs
+Use a Git checkout and Rust 1.88 or newer. The default L0 checks need Cargo, Clippy and rustfmt. Install the CLI once per environment. Run these commands in your application directory. This repository defines a development alias for `cargo reins`.
 
-Run `cargo reins doctor` to see the platform and tools for each planned check.
-On Windows, `verify` uses WSL for Kani. The Windows GNU build also uses WSL
-for coverage and mutation testing. The MSVC build uses WSL for those two
-steps when `REINS_WSL` is set. Install the same CLI version in both environments
-and rerun `verify` after upgrading.
-
-Linux and WSL need `/usr/bin/prlimit` from util-linux. Reins chooses 1–3
-workers and limits virtual address space to 512–2048 MiB per Cargo test
-executable, including the unmutated baseline. Compilers, the whole VM and
-native Windows tests have no such cap. Use the native Linux target without
-a custom runner. Rust allocation failures earn no detection credit. Timeouts
-retain their existing score.
-
-An interrupted run or an allocation failure that leaves the verdict uncertain
-returns `incomplete` (exit 2). A confirmed score below policy returns `failed`
-(exit 1). Neither authorizes delivery. Use `cargo reins report` for the last
-result and open the listed `mutants.log` for details. Earlier proofs remain
-visible. Release cases waiting for verification are marked pending in JSON.
-
-## Before modifying behavior
-
-Read [the review workflow](acceptance.md) ([中文](acceptance.zh-CN.md)). Use
-`cargo reins spec --proposal candidate.toml` to show the owner changes before
-touching an approved baseline. Inspect caller tests with `inspect --module PATH
---caller PACKAGE`. Keep measurements and proof claims separate. Report any gaps.
-English summaries are the default. Add `--lang zh` on request.
-
-## 1. New project
-Preview `cargo reins init --dry-run`. Show exactly what will be written before
-initializing. Keep existing user instructions. Start with L0. Add L1 for observable
-output, L2 for finite input domains and L3 for small general-purpose kernels.
-Ask the owner to confirm the expected behavior, then create or refresh the lock
-only with explicit permission. Commit approved protected files before check.
-
-## 2. Existing workspace
-Preview `cargo reins init -p exporter -p geometry --dry-run`. Multiple -p flags
-select exactly these packages. If already initialized, propose a reviewable
-[scope] change. Preserve root policy and caller tests. Use
-`cargo reins inspect --module src/export` for a local AST review plus owner
-tests. This exploratory result cannot certify a package. Keep integration
-tests that call through the original application entry point.
-
-## 3. Specify behavior before optimizing
-Use one stable ID per requirement. Record examples and counterexamples, invalid
-inputs, output tolerance and memory/latency limits. Document Kani input sizes,
-unwind limits and every trusted assumption. A length bound is insufficient for
-decimal conversion. Check signs, zero, extremes and malformed input. Link every
-claim to a test, proof or measurement. A static clause check never proves intent.
-
-Optional locked file `reins-acceptance.toml` for a CLI that accepts arguments:
-
-```toml
-[[case]]
-id = "negative"
-requirement = "Preserve the minus sign and print exactly one newline"
-bin = "exporter"
-args = ["-7"]
-stdout = "-7\n"
-exit = 0
+```sh
+cargo install cargo-reins --locked
+cargo reins --version
+cargo reins doctor
 ```
 
-Use a separate case for each error. Set stderr only when byte-exact stderr
-is required. Each case runs in a new directory using the copied Release binary.
-For a file-writing CLI, pass a relative output argument of output.txt. Specify
-file_after for exact UTF-8 bytes and optionally file_before to seed the file.
-Use equal before and after values for invalid input that must preserve it.
-The per-case timeout_seconds defaults to 30 for the direct process.
+`doctor` lists the scope, selected checks and actual versions. `setup` previews an optional tool profile and space estimate. It needs Python 3.11 or newer. Inspect the plan before using `--apply`. On Windows install the same CLI in WSL for Kani. Windows GNU also uses WSL for coverage and mutation testing. Windows MSVC uses WSL for those two checks when `REINS_WSL` is set. See [tool selection](performance.md) for Verus, offline use and switching without changing the default compiler.
 
-## 4. Optimize within a fixed budget
-For existing LZ or batch search workloads consider the optional
-`cargo add reins-verus-kernel@0.5.0` library. Preserve the wire format and
-duplicate-key semantics. Benchmark the sorted-vector constructor separately
-from repeated lookups. CLI installation alone does not optimize application code.
+## 2. Choose one scope
 
-Measure first. Try algorithms, layout, buffering, branching, then approved
-proof-backed kernels. Avoid a new dependency unless it pays for itself. Use
-`cargo reins bench PLAN.toml --out RUN.json` (Python 3.11+). Supply programs
-you trust. They run with your permissions. Paths are relative to the plan.
+| Starting point | Command | Next action |
+|---|---|---|
+| New project | `cargo reins init --dry-run` | Review the diff, then use `cargo reins init` |
+| Existing workspace | `cargo reins init -p exporter -p geometry --dry-run` | Remove `--dry-run` only after checking the selected package names |
+| One expensive function | `cargo reins init --module src/export --dry-run` | Inspect its package and callers before changing code |
+| Configured project | `cargo reins doctor` | Preserve its policy and existing baseline |
 
-```toml
-build = "cargo +1.100.1 build --release --locked"
-input = "input.txt"
-expected = "expected.txt"
-rounds = 11
-warmup = 2
-seconds = 60
-max_candidates = 5
-min_gain_pct = 5
-strategies = ["buffer"]
-# max_rss_growth_pct = 10  # direct-process peak KiB
-[[candidate]]
-name = "original"
-program = "./before"
-[[candidate]]
-name = "reuse"
-program = "./after"
-strategy = "buffer"
+`init` installs English agent instructions. It does not approve the baseline. Use `cargo reins inspect --module src/export --test-filter exports --caller ui` for a targeted test. Formal acceptance applies to selected packages. The UI package outside the selection cannot inherit a proof for a kernel it calls.
+
+## 3. Define success and approve the baseline
+
+Start with [a behavior agreement](acceptance.md). Include the input range, expected bytes, error behavior and allowed differences. In `reins-acceptance.toml`, use `file_before` and `file_after` to check that a failed export leaves an existing file unchanged. A case uses a new directory. Its default direct-process timeout is 30 seconds.
+
+Review `Cargo.toml`, `.reins.toml`, tests, specifications and trusted dependencies. Only the owner or an explicitly authorized operator should run `cargo reins lock` and commit the reviewed baseline. Keep a separate copy of `reins.lock` outside the checkout under independent write permissions. When changing a requirement, inspect `cargo reins spec --proposal candidate.toml` before approving any change.
+
+## 4. Accept the executable
+
+```sh
+cargo reins check
+cargo reins verify --fresh --baseline ../approved/reins.lock
+cargo reins report
 ```
 
-The first program is the baseline. Feed the same input on stdin. Compare stdout
-exactly and record every timing. This includes startup and I/O. Enforce thread
-and architecture restrictions in the build and review, since a strategy label
-does not constrain the program. Use explore for held-out examples.
-Use `cargo reins compare RUN.json` to read the decision. Never auto-merge a winner.
+Substitute your actual external path. Omitting `--baseline` uses the project lock. Use `--json` for automation or `--lang zh` for Chinese summaries. Save the numbered report, logs and exact Release artifacts. A rebuild has a different identity until verified. Use `report` to detect stale inputs.
 
-Inspect a uniquely identifiable function via `cargo reins codegen BINARY SYMBOL`.
-A stripped or ambiguous function, or an unresolved call, may return unknown.
-Use `[[hotspot]]` with bin and symbol in the acceptance file to require absence
-of direct bounds-failure references for that symbol. Never claim "zero checks"
-based on symbol search. Measure the final binary.
+| Exit | Decision |
+|---|---|
+| 0 | Accept the listed artifacts within the reported scope |
+| 1 | Correct the failed requirement or implementation, then verify again |
+| 2 | Resolve a missing tool, timeout, unknown required observation or other incomplete evidence |
 
-## 5. Diagnose
-Start with `cargo reins doctor --json`. For installation plans use
-`cargo reins setup --level L2` in Linux/WSL. Only add --apply with permission.
-Kani needs cargo kani setup. Verus needs a compatible release and vstd.
-Use separate target directories for incompatible platforms. Keep the version
-report on upgrades. Fix the cause of a failed gate, never lower the required tier.
+A successful `check`, `doctor` or `inspect` cannot authorize delivery. A failed attempt never authorizes reuse of an older success. For an independent decision, run the approved supervisor by absolute path outside the agent's write permissions.
 
-## 6. Verify and deliver
-Iterate with `cargo reins check`. Finish with `cargo reins verify --json`.
-Re-read `cargo reins report` on unchanged inputs. Return status, scope,
-evidence directory, actual proof counts and domains, exclusions, performance
-losses, known gaps and artifact paths. A missing mandatory tool is incomplete.
-Do not use an old successful delivery as evidence for the latest attempt.
-For an independent check use a trusted installed cargo-reins executable by
-absolute path and pass --baseline with a reviewed copy of reins.lock outside
-the project. A separate path on the same account is not a permission boundary.
+## 5. Diagnose incomplete runs
+
+Linux mutation testing uses util-linux `prlimit` and one to three workers. Its 512–2048 MiB address-space limit applies to each test process, including the baseline. It does not limit the compiler or the whole machine. Allocation failures earn no credit. Inspect `mutants.log` and resolve incomplete evidence. A confirmed low score remains a failure. See [trust boundaries](../THREAT_MODEL.md) and [proof reuse](performance.md).

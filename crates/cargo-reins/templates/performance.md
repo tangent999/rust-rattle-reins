@@ -1,4 +1,4 @@
-# Performance experiments and tool selection · 0.5.0
+# Performance experiments and tool selection
 
 Use the installed CLI from the Cargo root. Only run plans and workspaces you trust.
 Programs and build scripts run with your account's permissions. The optional commands
@@ -58,7 +58,7 @@ always counts. Every workload must produce the right bytes and meet any memory c
 Peak KiB measures the direct process (Windows peak working set, Unix wait4 high water).
 Compare only on the same host. Inspect median, range, raw samples and median absolute
 deviation (MAD). A difference within twice the sum of MADs is uncertain.
-Benchmark JSON schema 3 requires a fresh baseline from 0.5.0. Multiple compatible
+Benchmark JSON schema 3 requires a measurement made with the same schema. Multiple compatible
 reports keep their own paired controls. Do not merge measurement and proof claims.
 
 ## Let the agent screen variants

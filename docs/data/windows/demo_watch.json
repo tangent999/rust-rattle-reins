@@ -1,0 +1,168 @@
+{
+  "platform": "win",
+  "rounds": 9,
+  "total_bytes": 7026319,
+  "byte_identical_all_12": true,
+  "total_official_ms": 274.6843,
+  "total_lto_ms": 153.3934,
+  "total_reins_ms": 89.871,
+  "speedup_vs_official": 3.056,
+  "speedup_vs_lto": 1.707,
+  "total_samples": {
+    "official": [
+      274.6843,
+      271.8052,
+      276.6867,
+      275.5065,
+      271.1099,
+      278.2589,
+      274.3124,
+      278.5958,
+      273.141
+    ],
+    "lto": [
+      151.0165,
+      157.6572,
+      151.5685,
+      148.1078,
+      153.3934,
+      156.5398,
+      164.1309,
+      157.1759,
+      150.9474
+    ],
+    "reins": [
+      93.454,
+      89.4815,
+      89.4729,
+      87.7142,
+      94.1071,
+      97.9932,
+      89.871,
+      88.6045,
+      90.0359
+    ]
+  },
+  "parts": [
+    {
+      "part": "case_back",
+      "bytes": 33677,
+      "sha256_prefix": "fb57ef7b07347a3b",
+      "official_ms": 20.0149,
+      "lto_ms": 10.8442,
+      "reins_ms": 7.2374,
+      "speedup_vs_official": 2.765,
+      "speedup_vs_lto": 1.498
+    },
+    {
+      "part": "case_mid",
+      "bytes": 63690,
+      "sha256_prefix": "cda9c7697fc1a162",
+      "official_ms": 20.3863,
+      "lto_ms": 10.7529,
+      "reins_ms": 6.6495,
+      "speedup_vs_official": 3.066,
+      "speedup_vs_lto": 1.617
+    },
+    {
+      "part": "rose_dial",
+      "bytes": 1393565,
+      "sha256_prefix": "047ef34dbb941464",
+      "official_ms": 27.1158,
+      "lto_ms": 16.9074,
+      "reins_ms": 9.8311,
+      "speedup_vs_official": 2.758,
+      "speedup_vs_lto": 1.72
+    },
+    {
+      "part": "inner_ring",
+      "bytes": 744400,
+      "sha256_prefix": "11faca5cc98cc2c8",
+      "official_ms": 22.8296,
+      "lto_ms": 12.8305,
+      "reins_ms": 7.4392,
+      "speedup_vs_official": 3.069,
+      "speedup_vs_lto": 1.725
+    },
+    {
+      "part": "fluted_bezel",
+      "bytes": 1669060,
+      "sha256_prefix": "27243be83bca3969",
+      "official_ms": 26.9943,
+      "lto_ms": 16.8157,
+      "reins_ms": 8.2671,
+      "speedup_vs_official": 3.265,
+      "speedup_vs_lto": 2.034
+    },
+    {
+      "part": "main_gear",
+      "bytes": 430531,
+      "sha256_prefix": "dee90c2ee7cd7a8e",
+      "official_ms": 22.3203,
+      "lto_ms": 12.3242,
+      "reins_ms": 7.1009,
+      "speedup_vs_official": 3.143,
+      "speedup_vs_lto": 1.736
+    },
+    {
+      "part": "pinion_gear",
+      "bytes": 235537,
+      "sha256_prefix": "779462c358ac1ccb",
+      "official_ms": 21.2078,
+      "lto_ms": 11.3471,
+      "reins_ms": 6.6369,
+      "speedup_vs_official": 3.195,
+      "speedup_vs_lto": 1.71
+    },
+    {
+      "part": "hairspring",
+      "bytes": 1533826,
+      "sha256_prefix": "1ee794504ead58bd",
+      "official_ms": 26.4337,
+      "lto_ms": 15.9485,
+      "reins_ms": 8.6309,
+      "speedup_vs_official": 3.063,
+      "speedup_vs_lto": 1.848
+    },
+    {
+      "part": "bridge",
+      "bytes": 741608,
+      "sha256_prefix": "6de464924d223568",
+      "official_ms": 23.481,
+      "lto_ms": 13.1998,
+      "reins_ms": 7.3565,
+      "speedup_vs_official": 3.192,
+      "speedup_vs_lto": 1.794
+    },
+    {
+      "part": "sword_hand",
+      "bytes": 192,
+      "sha256_prefix": "3fcabb45603f4fde",
+      "official_ms": 20.5279,
+      "lto_ms": 10.5625,
+      "reins_ms": 6.7008,
+      "speedup_vs_official": 3.063,
+      "speedup_vs_lto": 1.576
+    },
+    {
+      "part": "ruby_jewel",
+      "bytes": 163514,
+      "sha256_prefix": "ec5353ab72a4c8a1",
+      "official_ms": 20.8586,
+      "lto_ms": 10.8201,
+      "reins_ms": 6.668,
+      "speedup_vs_official": 3.128,
+      "speedup_vs_lto": 1.623
+    },
+    {
+      "part": "crown",
+      "bytes": 16719,
+      "sha256_prefix": "e25c20d5060c6cdc",
+      "official_ms": 20.6229,
+      "lto_ms": 10.1714,
+      "reins_ms": 6.3808,
+      "speedup_vs_official": 3.232,
+      "speedup_vs_lto": 1.594
+    }
+  ]
+}

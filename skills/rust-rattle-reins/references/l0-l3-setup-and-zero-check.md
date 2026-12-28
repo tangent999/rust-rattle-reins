@@ -13,7 +13,7 @@ This reference tells AI coding agents and maintainers **how to use `rust-rattle-
 Requires Rust **1.88+** with `clippy` and `rustfmt`. Works natively on Windows, macOS, and Linux (`x86-64` and `ARM64`).
 
 ```sh
-cargo install cargo-reins --version 0.5.0 --locked
+cargo install cargo-reins --locked
 cargo reins --version
 
 # In a local Git project, preview before applying. Skip init when upgrading.

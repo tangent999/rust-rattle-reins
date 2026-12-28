@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md)
 
+## 0.5.1
+
+- 中英文命令行都只生成英文 Agent 指令。常规初始化保留已有的用户文件。
+- 增加初始化文件和模板同步回归检查。面向用户的操作文档提供中英文两版。
+- 收录[内核与 Sculta 实测](docs/benchmarks.zh-CN.md)和原始记录。本次仅更新 CLI 包。
+
 ## 0.5.0
 
 CLI 和内核更新至 0.5.0。支持保留输入、预算筛选、交付文件核对、热点检查、隔离工具组合及用户核准的证明复用。内核新增 `append_decimal_line` 和 `append_bounded`，固定验证依赖。测速结果改为第 3 版，请重新建立基线。详见[操作指南](docs/performance.zh-CN.md)。

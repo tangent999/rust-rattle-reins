@@ -1,0 +1,516 @@
+{
+  "schema": 3,
+  "action": "bench",
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+    "supervisor": "af3682e902218d1d34940f4985a4ba2d8ce5500c948f0ae0e695e96e180ea572",
+    "machine": "AMD64",
+    "python": "3.14.5",
+    "rounds": 11,
+    "warmup": 2,
+    "metric": "end-to-end process wall ns",
+    "memory": "peak direct process KiB",
+    "workloads": {
+      "end_to_end": {
+        "name": "end_to_end",
+        "input": "768639efc0a28b94ed3e6b25053b22bef2d96ed914cfddaab3210b62b3ed75ad",
+        "expected": "57348db0e9312e15b1669ff69f1c12d1ae46e8903edefc303fa57e33595a95b0",
+        "args": []
+      },
+      "construction_1000": {
+        "name": "construction_1000",
+        "input": "768639efc0a28b94ed3e6b25053b22bef2d96ed914cfddaab3210b62b3ed75ad",
+        "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "args": [
+          "construct"
+        ]
+      },
+      "reuse_8": {
+        "name": "reuse_8",
+        "input": "768639efc0a28b94ed3e6b25053b22bef2d96ed914cfddaab3210b62b3ed75ad",
+        "expected": "57348db0e9312e15b1669ff69f1c12d1ae46e8903edefc303fa57e33595a95b0",
+        "args": [
+          "repeat"
+        ]
+      }
+    }
+  },
+  "plan": "c32a6cb275df91367ff77b545ce41fd0a208046c778b148af87f7e7cab343dc6",
+  "pin": "b92d6e3ca986945c7940d8104a7a040778d5b21b438f76b81174447e40786de4",
+  "policy": {
+    "modules": [],
+    "base_commit": null,
+    "threads": null,
+    "max_candidates": 10,
+    "seconds": 120,
+    "strategies": [
+      "manual"
+    ]
+  },
+  "build": "cargo build --release",
+  "results": [
+    {
+      "name": "reference",
+      "argv": [
+        "consumer/decimal-consumer.exe",
+        "reference"
+      ],
+      "strategy": "baseline",
+      "sha256": "76e2026a3e2ee7448d13920846dc8a53d14a7d0d9faeebd3622e8694cdb91fd8",
+      "workspace": null,
+      "bin": null,
+      "threads": 1,
+      "error": null,
+      "workloads": {
+        "end_to_end": {
+          "samples_ns": [
+            12914300,
+            11908000,
+            12091100,
+            12012900,
+            11854500,
+            11067700,
+            11462000,
+            10962300,
+            12079600,
+            10982000,
+            11524300
+          ],
+          "peak_kib": [
+            6908,
+            6896,
+            6928,
+            6936,
+            6932,
+            6924,
+            6916,
+            6900,
+            6896,
+            6908,
+            6916
+          ],
+          "median_ns": 11854500,
+          "min_ns": 10962300,
+          "max_ns": 12914300,
+          "mad_ns": 330200,
+          "max_kib": 6936
+        },
+        "construction_1000": {
+          "samples_ns": [
+            8586800,
+            7672900,
+            7825700,
+            8431800,
+            7505100,
+            7295800,
+            7170200,
+            6974700,
+            7301100,
+            6996700,
+            7878400
+          ],
+          "peak_kib": [
+            6636,
+            6656,
+            6648,
+            6660,
+            6616,
+            6652,
+            6656,
+            6672,
+            6644,
+            6636,
+            6660
+          ],
+          "median_ns": 7505100,
+          "min_ns": 6974700,
+          "max_ns": 8586800,
+          "mad_ns": 334900,
+          "max_kib": 6672
+        },
+        "reuse_8": {
+          "samples_ns": [
+            38145100,
+            37563900,
+            36586000,
+            42557100,
+            43255300,
+            36225400,
+            36760900,
+            36609400,
+            35985900,
+            36110200,
+            36018300
+          ],
+          "peak_kib": [
+            6912,
+            6908,
+            6892,
+            6924,
+            6896,
+            6896,
+            6916,
+            6892,
+            6928,
+            6892,
+            6880
+          ],
+          "median_ns": 36609400,
+          "min_ns": 35985900,
+          "max_ns": 43255300,
+          "mad_ns": 591100,
+          "max_kib": 6928
+        }
+      },
+      "changed_files": [],
+      "samples_ns": [
+        12914300,
+        11908000,
+        12091100,
+        12012900,
+        11854500,
+        11067700,
+        11462000,
+        10962300,
+        12079600,
+        10982000,
+        11524300
+      ],
+      "peak_kib": [
+        6908,
+        6896,
+        6928,
+        6936,
+        6932,
+        6924,
+        6916,
+        6900,
+        6896,
+        6908,
+        6916
+      ],
+      "median_ns": 11854500,
+      "min_ns": 10962300,
+      "max_ns": 12914300,
+      "mad_ns": 330200,
+      "max_kib": 6936
+    },
+    {
+      "name": "checked",
+      "argv": [
+        "consumer/decimal-consumer.exe",
+        "checked"
+      ],
+      "strategy": "manual",
+      "sha256": "76e2026a3e2ee7448d13920846dc8a53d14a7d0d9faeebd3622e8694cdb91fd8",
+      "workspace": null,
+      "bin": null,
+      "threads": 1,
+      "error": null,
+      "workloads": {
+        "end_to_end": {
+          "samples_ns": [
+            9774500,
+            9378100,
+            9047800,
+            9307900,
+            9391900,
+            8715300,
+            8412900,
+            9092900,
+            9596500,
+            8555100,
+            8607400
+          ],
+          "peak_kib": [
+            6856,
+            6924,
+            6860,
+            6892,
+            6864,
+            6888,
+            6860,
+            6888,
+            6944,
+            6880,
+            6888
+          ],
+          "median_ns": 9092900,
+          "min_ns": 8412900,
+          "max_ns": 9774500,
+          "mad_ns": 377600,
+          "max_kib": 6944,
+          "gain_pct": 23.295794845839133,
+          "decision": "eligible"
+        },
+        "construction_1000": {
+          "samples_ns": [
+            8323300,
+            7865400,
+            7593400,
+            8209100,
+            7514200,
+            7407900,
+            6782500,
+            6796400,
+            7010100,
+            6733100,
+            6814600
+          ],
+          "peak_kib": [
+            6624,
+            6680,
+            6652,
+            6668,
+            6612,
+            6656,
+            6668,
+            6620,
+            6616,
+            6620,
+            6600
+          ],
+          "median_ns": 7407900,
+          "min_ns": 6733100,
+          "max_ns": 8323300,
+          "mad_ns": 593300,
+          "max_kib": 6680,
+          "gain_pct": 1.295119318863173,
+          "decision": "uncertain"
+        },
+        "reuse_8": {
+          "samples_ns": [
+            16696800,
+            16285600,
+            15984600,
+            15822600,
+            15765300,
+            16267800,
+            15580200,
+            14846600,
+            15520700,
+            14758700,
+            15410300
+          ],
+          "peak_kib": [
+            6928,
+            6892,
+            6852,
+            6912,
+            6856,
+            6892,
+            6904,
+            6868,
+            6904,
+            6912,
+            6912
+          ],
+          "median_ns": 15765300,
+          "min_ns": 14758700,
+          "max_ns": 16696800,
+          "mad_ns": 355000,
+          "max_kib": 6928,
+          "gain_pct": 56.936469868394454,
+          "decision": "eligible"
+        }
+      },
+      "changed_files": [],
+      "samples_ns": [
+        9774500,
+        9378100,
+        9047800,
+        9307900,
+        9391900,
+        8715300,
+        8412900,
+        9092900,
+        9596500,
+        8555100,
+        8607400
+      ],
+      "peak_kib": [
+        6856,
+        6924,
+        6860,
+        6892,
+        6864,
+        6888,
+        6860,
+        6888,
+        6944,
+        6880,
+        6888
+      ],
+      "median_ns": 9092900,
+      "min_ns": 8412900,
+      "max_ns": 9774500,
+      "mad_ns": 377600,
+      "max_kib": 6944,
+      "decision": "eligible",
+      "gain_pct": 23.295794845839133
+    },
+    {
+      "name": "verified",
+      "argv": [
+        "consumer/decimal-consumer.exe",
+        "verified"
+      ],
+      "strategy": "manual",
+      "sha256": "76e2026a3e2ee7448d13920846dc8a53d14a7d0d9faeebd3622e8694cdb91fd8",
+      "workspace": null,
+      "bin": null,
+      "threads": 1,
+      "error": null,
+      "workloads": {
+        "end_to_end": {
+          "samples_ns": [
+            9788500,
+            9669900,
+            9015400,
+            10135700,
+            8920200,
+            8173600,
+            8373200,
+            8430400,
+            8321400,
+            8872800,
+            8073700
+          ],
+          "peak_kib": [
+            6908,
+            6900,
+            6872,
+            6864,
+            6904,
+            6904,
+            6920,
+            6880,
+            6912,
+            6912,
+            6908
+          ],
+          "median_ns": 8872800,
+          "min_ns": 8073700,
+          "max_ns": 10135700,
+          "mad_ns": 551400,
+          "max_kib": 6920,
+          "gain_pct": 25.15247374414779,
+          "decision": "eligible"
+        },
+        "construction_1000": {
+          "samples_ns": [
+            8442900,
+            9301900,
+            7859000,
+            8165800,
+            7427200,
+            7308600,
+            7025000,
+            7215200,
+            7356100,
+            7327600,
+            7247300
+          ],
+          "peak_kib": [
+            6696,
+            6668,
+            6696,
+            6652,
+            6668,
+            6624,
+            6608,
+            6648,
+            6640,
+            6628,
+            6636
+          ],
+          "median_ns": 7356100,
+          "min_ns": 7025000,
+          "max_ns": 9301900,
+          "mad_ns": 140900,
+          "max_kib": 6696,
+          "gain_pct": 1.985316651343753,
+          "decision": "uncertain"
+        },
+        "reuse_8": {
+          "samples_ns": [
+            17332900,
+            16478000,
+            16245200,
+            15812700,
+            15996800,
+            15161600,
+            14853500,
+            14845700,
+            16007400,
+            15081400,
+            15382100
+          ],
+          "peak_kib": [
+            6892,
+            6904,
+            6888,
+            6896,
+            6856,
+            6896,
+            6876,
+            6908,
+            6920,
+            6916,
+            6896
+          ],
+          "median_ns": 15812700,
+          "min_ns": 14845700,
+          "max_ns": 17332900,
+          "mad_ns": 651100,
+          "max_kib": 6920,
+          "gain_pct": 56.80699492480073,
+          "decision": "eligible"
+        }
+      },
+      "changed_files": [],
+      "samples_ns": [
+        9788500,
+        9669900,
+        9015400,
+        10135700,
+        8920200,
+        8173600,
+        8373200,
+        8430400,
+        8321400,
+        8872800,
+        8073700
+      ],
+      "peak_kib": [
+        6908,
+        6900,
+        6872,
+        6864,
+        6904,
+        6904,
+        6920,
+        6880,
+        6912,
+        6912,
+        6908
+      ],
+      "median_ns": 8872800,
+      "min_ns": 8073700,
+      "max_ns": 10135700,
+      "mad_ns": 551400,
+      "max_kib": 6920,
+      "decision": "eligible",
+      "gain_pct": 25.15247374414779
+    }
+  ],
+  "required": [],
+  "untried": [],
+  "minimum": 5,
+  "memory": null,
+  "screen_seconds": 1.9653582000173628,
+  "stop": "completed",
+  "best": "verified",
+  "decision": "candidate_for_verification"
+}

@@ -1,0 +1,406 @@
+{
+  "platform": "tmpfs",
+  "rounds": 7,
+  "total_bytes": 251505344,
+  "total_mib": 239.854,
+  "byte_identical_all_10": true,
+  "total_official": {
+    "median_ms": 663.169,
+    "mean_ms": 665.165,
+    "stdev_ms": 5.162,
+    "cv_pct": 0.78,
+    "min_ms": 660.406,
+    "max_ms": 673.293
+  },
+  "total_lto": {
+    "median_ms": 550.717,
+    "mean_ms": 550.592,
+    "stdev_ms": 4.176,
+    "cv_pct": 0.76,
+    "min_ms": 544.702,
+    "max_ms": 556.378
+  },
+  "total_reins": {
+    "median_ms": 287.821,
+    "mean_ms": 288.544,
+    "stdev_ms": 6.94,
+    "cv_pct": 2.41,
+    "min_ms": 281.557,
+    "max_ms": 301.066
+  },
+  "speedup_vs_official": 2.304,
+  "speedup_vs_lto": 1.913,
+  "wins_vs_official": 7,
+  "wins_vs_lto": 7,
+  "total_samples": {
+    "official": [
+      660.406,
+      673.293,
+      663.169,
+      660.668,
+      660.862,
+      669.543,
+      668.212
+    ],
+    "lto": [
+      546.362,
+      551.706,
+      556.378,
+      549.633,
+      550.717,
+      554.644,
+      544.702
+    ],
+    "reins": [
+      287.821,
+      281.557,
+      293.629,
+      282.719,
+      301.066,
+      289.226,
+      283.789
+    ]
+  },
+  "parts": [
+    {
+      "part": "torus_1024x512",
+      "desc": "高密圆环主框 (1024×512)",
+      "bytes": 46658854,
+      "sha256_prefix": "f2a845d9fe806d0b",
+      "official": {
+        "median_ms": 108.275,
+        "mean_ms": 108.264,
+        "stdev_ms": 1.347,
+        "cv_pct": 1.24,
+        "min_ms": 106.547,
+        "max_ms": 110.816
+      },
+      "lto": {
+        "median_ms": 88.818,
+        "mean_ms": 88.711,
+        "stdev_ms": 1.932,
+        "cv_pct": 2.18,
+        "min_ms": 86.03,
+        "max_ms": 91.998
+      },
+      "reins": {
+        "median_ms": 45.4,
+        "mean_ms": 49.523,
+        "stdev_ms": 5.556,
+        "cv_pct": 11.22,
+        "min_ms": 44.919,
+        "max_ms": 57.83
+      },
+      "speedup_vs_official": 2.385,
+      "speedup_vs_lto": 1.956,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 48000
+    },
+    {
+      "part": "sphere_1024x512",
+      "desc": "高密球面穹顶 (1024×512)",
+      "bytes": 45905394,
+      "sha256_prefix": "58a7558ff40fd9ee",
+      "official": {
+        "median_ms": 111.371,
+        "mean_ms": 112.817,
+        "stdev_ms": 6.273,
+        "cv_pct": 5.56,
+        "min_ms": 107.372,
+        "max_ms": 126.584
+      },
+      "lto": {
+        "median_ms": 89.583,
+        "mean_ms": 89.234,
+        "stdev_ms": 1.113,
+        "cv_pct": 1.25,
+        "min_ms": 87.67,
+        "max_ms": 90.882
+      },
+      "reins": {
+        "median_ms": 46.456,
+        "mean_ms": 48.677,
+        "stdev_ms": 6.736,
+        "cv_pct": 13.84,
+        "min_ms": 45.121,
+        "max_ms": 63.878
+      },
+      "speedup_vs_official": 2.397,
+      "speedup_vs_lto": 1.928,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 47232
+    },
+    {
+      "part": "rose_1024x256",
+      "desc": "超密机刻玫瑰表盘 (1024×256)",
+      "bytes": 23142679,
+      "sha256_prefix": "4b790b25e9988e14",
+      "official": {
+        "median_ms": 68.447,
+        "mean_ms": 68.185,
+        "stdev_ms": 0.628,
+        "cv_pct": 0.92,
+        "min_ms": 67.29,
+        "max_ms": 68.871
+      },
+      "lto": {
+        "median_ms": 58.889,
+        "mean_ms": 58.739,
+        "stdev_ms": 0.524,
+        "cv_pct": 0.89,
+        "min_ms": 57.949,
+        "max_ms": 59.342
+      },
+      "reins": {
+        "median_ms": 31.867,
+        "mean_ms": 31.996,
+        "stdev_ms": 0.289,
+        "cv_pct": 0.9,
+        "min_ms": 31.672,
+        "max_ms": 32.511
+      },
+      "speedup_vs_official": 2.148,
+      "speedup_vs_lto": 1.848,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 24960
+    },
+    {
+      "part": "turn_4096x16",
+      "desc": "120 槽纹高密表圈 (4096×16)",
+      "bytes": 24031745,
+      "sha256_prefix": "5a19c94c616b11a3",
+      "official": {
+        "median_ms": 63.271,
+        "mean_ms": 63.935,
+        "stdev_ms": 2.687,
+        "cv_pct": 4.2,
+        "min_ms": 61.81,
+        "max_ms": 69.715
+      },
+      "lto": {
+        "median_ms": 52.392,
+        "mean_ms": 52.455,
+        "stdev_ms": 0.34,
+        "cv_pct": 0.65,
+        "min_ms": 52.02,
+        "max_ms": 52.943
+      },
+      "reins": {
+        "median_ms": 24.733,
+        "mean_ms": 24.685,
+        "stdev_ms": 0.402,
+        "cv_pct": 1.63,
+        "min_ms": 24.168,
+        "max_ms": 25.288
+      },
+      "speedup_vs_official": 2.558,
+      "speedup_vs_lto": 2.118,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 25920
+    },
+    {
+      "part": "gear_240t_q64",
+      "desc": "240 齿超高精度渐开线齿轮",
+      "bytes": 19230477,
+      "sha256_prefix": "b09ad9c063e273a8",
+      "official": {
+        "median_ms": 53.481,
+        "mean_ms": 53.406,
+        "stdev_ms": 0.739,
+        "cv_pct": 1.38,
+        "min_ms": 52.238,
+        "max_ms": 54.479
+      },
+      "lto": {
+        "median_ms": 44.947,
+        "mean_ms": 45.003,
+        "stdev_ms": 0.418,
+        "cv_pct": 0.93,
+        "min_ms": 44.545,
+        "max_ms": 45.559
+      },
+      "reins": {
+        "median_ms": 22.397,
+        "mean_ms": 22.435,
+        "stdev_ms": 0.328,
+        "cv_pct": 1.46,
+        "min_ms": 21.97,
+        "max_ms": 23.002
+      },
+      "speedup_vs_official": 2.388,
+      "speedup_vs_lto": 2.007,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 22464
+    },
+    {
+      "part": "arc_4096x16",
+      "desc": "6 圈高密阿基米德游丝 (4096×16)",
+      "bytes": 24599468,
+      "sha256_prefix": "b766cfc0ac8d6bde",
+      "official": {
+        "median_ms": 66.809,
+        "mean_ms": 67.095,
+        "stdev_ms": 0.847,
+        "cv_pct": 1.26,
+        "min_ms": 66.46,
+        "max_ms": 68.887
+      },
+      "lto": {
+        "median_ms": 56.914,
+        "mean_ms": 57.478,
+        "stdev_ms": 1.618,
+        "cv_pct": 2.82,
+        "min_ms": 56.641,
+        "max_ms": 61.116
+      },
+      "reins": {
+        "median_ms": 30.838,
+        "mean_ms": 30.908,
+        "stdev_ms": 0.278,
+        "cv_pct": 0.9,
+        "min_ms": 30.596,
+        "max_ms": 31.413
+      },
+      "speedup_vs_official": 2.166,
+      "speedup_vs_lto": 1.846,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 26304
+    },
+    {
+      "part": "beam_4096x16",
+      "desc": "高密贝塞尔雕塑表桥 (4096×16)",
+      "bytes": 24235349,
+      "sha256_prefix": "9daa9888e7c1b420",
+      "official": {
+        "median_ms": 67.429,
+        "mean_ms": 67.318,
+        "stdev_ms": 0.595,
+        "cv_pct": 0.88,
+        "min_ms": 66.636,
+        "max_ms": 68.298
+      },
+      "lto": {
+        "median_ms": 57.799,
+        "mean_ms": 57.662,
+        "stdev_ms": 0.787,
+        "cv_pct": 1.37,
+        "min_ms": 56.643,
+        "max_ms": 59.072
+      },
+      "reins": {
+        "median_ms": 30.608,
+        "mean_ms": 30.44,
+        "stdev_ms": 0.469,
+        "cv_pct": 1.54,
+        "min_ms": 29.911,
+        "max_ms": 31.011
+      },
+      "speedup_vs_official": 2.203,
+      "speedup_vs_lto": 1.888,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 25920
+    },
+    {
+      "part": "revolve_2048x128",
+      "desc": "128 段旋转雕塑柱 (2048×128)",
+      "bytes": 20036563,
+      "sha256_prefix": "ede0de7d01bfa876",
+      "official": {
+        "median_ms": 54.676,
+        "mean_ms": 54.773,
+        "stdev_ms": 0.707,
+        "cv_pct": 1.29,
+        "min_ms": 53.548,
+        "max_ms": 55.778
+      },
+      "lto": {
+        "median_ms": 42.56,
+        "mean_ms": 42.452,
+        "stdev_ms": 0.714,
+        "cv_pct": 1.68,
+        "min_ms": 41.474,
+        "max_ms": 43.518
+      },
+      "reins": {
+        "median_ms": 21.77,
+        "mean_ms": 21.754,
+        "stdev_ms": 0.313,
+        "cv_pct": 1.44,
+        "min_ms": 21.348,
+        "max_ms": 22.144
+      },
+      "speedup_vs_official": 2.512,
+      "speedup_vs_lto": 1.955,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 22080
+    },
+    {
+      "part": "ring_8192x32",
+      "desc": "32 截面精密车削环 (8192×32)",
+      "bytes": 19824837,
+      "sha256_prefix": "8d7105875978a935",
+      "official": {
+        "median_ms": 54.547,
+        "mean_ms": 54.991,
+        "stdev_ms": 2.041,
+        "cv_pct": 3.71,
+        "min_ms": 53.522,
+        "max_ms": 59.487
+      },
+      "lto": {
+        "median_ms": 47.249,
+        "mean_ms": 47.21,
+        "stdev_ms": 0.474,
+        "cv_pct": 1.0,
+        "min_ms": 46.632,
+        "max_ms": 48.008
+      },
+      "reins": {
+        "median_ms": 22.001,
+        "mean_ms": 21.956,
+        "stdev_ms": 0.33,
+        "cv_pct": 1.5,
+        "min_ms": 21.427,
+        "max_ms": 22.356
+      },
+      "speedup_vs_official": 2.479,
+      "speedup_vs_lto": 2.148,
+      "official_rss_kib": 2688,
+      "reins_rss_kib": 21888
+    },
+    {
+      "part": "sweep_128x512",
+      "desc": "128 边形 512 站螺旋扫掠",
+      "bytes": 3839978,
+      "sha256_prefix": "5c1382dbc90f08b5",
+      "official": {
+        "median_ms": 14.311,
+        "mean_ms": 14.382,
+        "stdev_ms": 0.285,
+        "cv_pct": 1.98,
+        "min_ms": 14.024,
+        "max_ms": 14.951
+      },
+      "lto": {
+        "median_ms": 11.585,
+        "mean_ms": 11.647,
+        "stdev_ms": 0.155,
+        "cv_pct": 1.33,
+        "min_ms": 11.44,
+        "max_ms": 11.849
+      },
+      "reins": {
+        "median_ms": 6.087,
+        "mean_ms": 6.17,
+        "stdev_ms": 0.194,
+        "cv_pct": 3.14,
+        "min_ms": 5.934,
+        "max_ms": 6.437
+      },
+      "speedup_vs_official": 2.351,
+      "speedup_vs_lto": 1.903,
+      "official_rss_kib": 2496,
+      "reins_rss_kib": 6144
+    }
+  ]
+}

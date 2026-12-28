@@ -1,31 +1,32 @@
-# 本地交付
+# cargo-reins
 
-## 0.5.0 · 性能实验与证明复用
+[English](https://github.com/tangent999/rust-rattle-reins/blob/main/crates/cargo-reins/README.md) · [中文文档](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/README.zh-CN.md)
 
-查看[操作指南](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/performance.zh-CN.md)。`bench` 记录原始样本和峰值内存。`explore` 在预算内筛选，再用保留输入和完整验收核对交付文件。`setup` 预览所需工具，`verify --fresh` 强制重新证明。
+用一个 Cargo 子命令在本地验收 Rust 项目。你决定输入、预期结果、模块范围和哪些文件需要保护。工具按每个包的等级执行编译检查、测试和证明，并核对实际交付的 Release 文件。
 
-[English](README.md) · [行为规格和局部检查](templates/acceptance.zh-CN.md)
+## 安装和检查
 
-## 安装和范围
+使用 Rust 1.88 以上、Git、rustfmt 和 Clippy。请在自己的项目根目录运行。L0 不要求 Python、证明工具或远程仓库。
 
-在自己的 Cargo 项目根目录使用 Rust 1.88 以上、Clippy、rustfmt 和 Git。用 cargo install cargo-reins --version 0.5.0 --locked 安装。Windows 通过 WSL 运行深度验证时，在 WSL 内也安装相同版本。无需 GitHub 远程仓库。运行 cargo reins doctor --lang zh 查看缺少的工具。setup 默认只预览，安装前征得同意。
+```sh
+cargo install cargo-reins --locked
+cargo reins --version
+cargo reins init --dry-run --lang zh
+```
 
-新项目先运行 cargo reins init --dry-run。已有工作区可用 cargo reins init -p exporter -p geometry --dry-run。确认以后去掉 --dry-run。已经接入的项目保留原始基线、用户说明和测试，审核后再调整范围。仅需检查慢函数时用 init --module 路径 --dry-run 和 inspect --module 路径。局部结果不能替代整包验证。
+审阅预览后用 `cargo reins init` 写入配置。项目中的 Agent 指令使用英文，中文终端摘要通过 `--lang zh` 开启。已有配置的项目可以直接进入验收。第一次建锁前请核对项目策略、测试和要求，只有经你明确批准才运行 `cargo reins lock` 并提交基线。
 
-## 验证在哪个环境运行
+```sh
+cargo reins doctor --lang zh
+cargo reins check
+cargo reins verify --fresh --lang zh
+cargo reins report --lang zh
+```
 
-运行 `cargo reins doctor --lang zh` 查看各步骤的执行环境和工具。Windows 上的 `verify` 通过 WSL 运行 Kani。Windows GNU 版还会通过 WSL 运行覆盖率和变异测试。MSVC 版在设置了 `REINS_WSL` 时也会把这两步交给 WSL。请在两边安装相同版本的 CLI，升级后重新运行 `verify`。
+只有 verify 返回 0 才表示所选范围通过。1 表示失败，2 表示未完成。Windows 使用 WSL 执行 Kani。GNU 目标也通过 WSL 执行覆盖率与变异测试。两边的 CLI 版本须一致。
 
-Linux 和 WSL 需要 util-linux 提供的 `/usr/bin/prlimit`。Reins 根据可用内存选择 1 至 3 个并发任务，给每个 Cargo 测试程序设置 512 至 2048 MiB 的虚拟地址空间上限，原版测试也适用。此限制不覆盖编译器、整个虚拟机和 Windows 原生测试。请使用 Linux 本机目标，不设置自定义运行器。Rust 内存分配失败不计入捕获数，超时沿用原评分规则。
+## 项目接入
 
-测试中断或分配失败导致无法判定是否达标时，返回「未完成」（退出码 2）。确定得分低于要求时，返回「不通过」（退出码 1）。两种情况都不会交付。用 `cargo reins report --lang zh` 查看上次结果，打开报告中的 `mutants.log` 查看详情。已经完成的证明会保留，等待执行的交付样例在 JSON 中标记为 `pending`。
-
-## 规格和交付
-
-先确定输入范围、误差、错误分支和代价限制。用 cargo reins spec --lang zh 检查编号、预期样例和缺口。由人审批基线及变更。批准后运行 cargo reins lock，核对锁并提交受保护项。
-
-开发阶段执行 cargo reins check。最终运行 cargo reins verify --lang zh，再用 cargo reins report --lang zh 核对最近一次结果及产物。0 为通过，1 为失败，2 为未完成。默认输出英文，JSON 第 2 版的状态码使用英文。变更工具、输入、依赖或产物后需要重新验收。查看 target/reins/latest.json、success.json 和每次运行的日志目录。可将 REINS_RECEIPTS 指向项目外已有目录。独立复查时用受信安装路径和 --baseline 指定仓库外的已批准锁。同一用户权限不能提供强隔离。
-
-## 测速和升级
-
-使用 bench 和 compare 记录输入、结果、原始计时、波动和内存。codegen 只能提供指定函数的直接代码证据。格式化、分配、检查次数和应用延迟是不同指标。L3 内核只验证指定规格和假设。使用 cargo add reins-verus-kernel@0.5.0 前确认格式兼容。压缩格式仅供本库使用，批量查询保留重复值的首个位置。升级前保存旧实现及基线，不要擅自放宽承诺。
+- [选择包或检查单个模块](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/acceptance.zh-CN.md)。使用 `inspect` 定向检查，交付时仍需完整验收。
+- [测速和机器码](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/performance.zh-CN.md)。Python 3.11 以上支持 bench、compare、explore、setup 和 codegen 等可选命令。只运行可信项目和程序。
+- [保证范围](https://github.com/tangent999/rust-rattle-reins/blob/main/THREAT_MODEL.zh-CN.md)。证明范围限于实际规格和假设。由独立权限保管验收工具、外部锁和证据。

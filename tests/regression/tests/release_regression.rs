@@ -163,6 +163,18 @@ fn skills_and_templates_stay_in_sync() {
             "skills/rust-rattle-reins/references/workflow.md",
             "crates/cargo-reins/templates/workflow.md",
         ),
+        (
+            "skills/rust-rattle-reins/references/performance.md",
+            "crates/cargo-reins/templates/performance.md",
+        ),
+        (
+            "skills/rust-rattle-reins/references/local-delivery.md",
+            "crates/cargo-reins/templates/local-delivery.md",
+        ),
+        (
+            "skills/rust-rattle-reins/references/acceptance.md",
+            "crates/cargo-reins/templates/acceptance.md",
+        ),
         ("clippy.toml", "crates/cargo-reins/templates/clippy.toml"),
     ];
 

@@ -1,5 +1,13 @@
 # Release notes
 
+[简体中文](CHANGELOG.zh-CN.md)
+
+## 0.5.1
+
+- Generate only English agent guidance in both CLI languages. Existing user files remain untouched during normal initialization.
+- Check generated files and template synchronization in regression tests. Human documentation is available in English and Chinese.
+- Publish measured [kernel and Sculta comparisons](docs/benchmarks.md) with raw samples. The CLI is the only crate updated in this release.
+
 ## 0.5.0 · Performance experiments and proof reuse
 
 See the [experiment guide](docs/performance.md) for paired workloads, held-out verification with `explore`, per-symbol requirements, tool profiles and explicitly pinned proof receipts. Run `verify --fresh` for an independent rerun.

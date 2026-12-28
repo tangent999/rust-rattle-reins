@@ -1,0 +1,67 @@
+{
+  "commands": [
+    {
+      "cmd": [
+        "rustc",
+        "--edition=2021",
+        "-D",
+        "warnings",
+        "-O",
+        "sculta-rattle.rs",
+        "-o",
+        "official/sculta-rattle.exe"
+      ],
+      "sha256": "e071f5f5599279c317334ba29a86f8a29e9fc01d74f207bc261f24f162f13149"
+    },
+    {
+      "cmd": [
+        "rustc",
+        "--edition=2021",
+        "-D",
+        "warnings",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "lto=fat",
+        "-C",
+        "codegen-units=1",
+        "sculta-rattle.rs",
+        "-o",
+        "lto/sculta-rattle.exe"
+      ],
+      "sha256": "c4e536e676bd22b8d3997a4936e2dea3b260ebe7e5f93d89485155d878528ef0"
+    },
+    {
+      "cmd": [
+        "rustc",
+        "--edition=2021",
+        "-D",
+        "warnings",
+        "-O",
+        "sculta-horology.rs",
+        "-o",
+        "official/sculta-horology.exe"
+      ],
+      "sha256": "99aee3bbcd0310a85675ac86a82e0bc122dafc72c8b31659418b2342849036b3"
+    },
+    {
+      "cmd": [
+        "rustc",
+        "--edition=2021",
+        "-D",
+        "warnings",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "lto=fat",
+        "-C",
+        "codegen-units=1",
+        "sculta-horology.rs",
+        "-o",
+        "lto/sculta-horology.exe"
+      ],
+      "sha256": "70d182fd9f8fe1010db7d63a77b580fb632e1b8fd00805d1c844ca10812a4c65"
+    }
+  ],
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-pc-windows-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n"
+}

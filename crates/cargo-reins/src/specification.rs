@@ -648,7 +648,7 @@ pub(crate) fn prepare(
     ws: &WorkspaceInfo,
     cfg: &ReinsConfig,
     data: &mut Value,
-) -> Result<(), String> {
+) -> Result<Option<Spec>, String> {
     let all = contracts(ws, cfg)?;
     *data.slot("contract_changes")? = json!(changes(ws, &all)?);
     *data.slot("warnings")? = json!(warnings(&all));
@@ -663,8 +663,9 @@ pub(crate) fn prepare(
                 return Err(format!("incomplete {}: no linked evidence", r.id));
             }
         }
+        return Ok(Some(spec));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

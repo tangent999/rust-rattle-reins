@@ -2,7 +2,7 @@
 
 [English](acceptance.md)
 
-在项目根目录使用 Reins 0.4.0。以下命令可在本地运行，不需要 GitHub。
+在项目根目录使用 Reins 0.4.1。以下命令可在本地运行，不需要 GitHub。
 
 ## 从一段慢代码开始
 

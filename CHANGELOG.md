@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.4.1
+
+- Update the CLI on Windows and in WSL. The libraries stay at 0.4.0. Run `cargo reins doctor` to check where each step runs.
+- Bound Linux and WSL mutation test processes with util-linux. Allocation failures receive no detection credit. Existing thresholds and timeout scoring stay in effect.
+- Separate interrupted runs (exit 2) from confirmed low scores (exit 1). Preserve completed proof evidence and show pending Release cases separately.
+
 ## 0.4.0
 
 - Review named requirements and proposed changes with `spec`. Relate Release observations and real package verification to each requirement. Detect missed counterexamples and track proof inputs on new baselines.

@@ -2,7 +2,7 @@
 
 Local tiered verification for Rust projects, including AI-generated code.
 
-## Install 0.4.0 with Cargo
+## Install 0.4.1 with Cargo
 
 Use Rust 1.88 or newer, rustfmt, Clippy and a local Git repository.
 L0 works without Python, proof tools or a GitHub remote. Run these commands
@@ -10,9 +10,30 @@ in your own project. The Reins repository defines a Cargo alias that selects
 its development build.
 
 ```sh
-cargo install cargo-reins --version 0.4.0 --locked
+cargo install cargo-reins --version 0.4.1 --locked
 cargo reins --version
 ```
+
+## Where verification runs
+
+Run `cargo reins doctor` to see the platform and tools for each planned check.
+On Windows, `verify` uses WSL for Kani. The Windows GNU build also uses WSL
+for coverage and mutation testing. The MSVC build uses WSL for those two
+steps when `REINS_WSL` is set. Install the same CLI version in both environments
+and rerun `verify` after upgrading.
+
+Linux and WSL need `/usr/bin/prlimit` from util-linux. Reins chooses 1–3
+workers and limits virtual address space to 512–2048 MiB per Cargo test
+executable, including the unmutated baseline. Compilers, the whole VM and
+native Windows tests have no such cap. Use the native Linux target without
+a custom runner. Rust allocation failures earn no detection credit. Timeouts
+retain their existing score.
+
+An interrupted run or an allocation failure that leaves the verdict uncertain
+returns `incomplete` (exit 2). A confirmed score below policy returns `failed`
+(exit 1). Neither authorizes delivery. Use `cargo reins report` for the last
+result and open the listed `mutants.log` for details. Earlier proofs remain
+visible. Release cases waiting for verification are marked pending in JSON.
 
 ### Review one requirement or one module
 

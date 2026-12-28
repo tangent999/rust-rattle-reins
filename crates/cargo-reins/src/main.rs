@@ -24,6 +24,7 @@ mod lock;
 mod manifest;
 mod metrics_l1;
 mod module_review;
+mod mutation;
 mod scope;
 mod specification;
 mod verify_l2;
@@ -857,8 +858,18 @@ fn main() -> ExitCode {
     };
 
     if let Err(msg) = run(&opts) {
-        eprintln!("\n[reins {}]\n{msg}", opts.tr("FAILED", "失败"));
-        return if msg.starts_with("incomplete") {
+        let incomplete = msg.starts_with("incomplete");
+        let label = if incomplete {
+            opts.tr("INCOMPLETE", "未完成")
+        } else {
+            opts.tr("FAILED", "失败")
+        };
+        let detail = msg
+            .strip_prefix("incomplete ")
+            .or_else(|| msg.strip_prefix("failed "))
+            .unwrap_or(&msg);
+        eprintln!("\n[reins {label}]\n{detail}");
+        return if incomplete {
             ExitCode::from(2)
         } else {
             ExitCode::FAILURE

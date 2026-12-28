@@ -10,14 +10,22 @@
 
 [双语示例与升级说明](docs/acceptance.zh-CN.md) · [English](docs/acceptance.md)。JSON 第 2 版状态字段使用 `passed`、`failed`、`incomplete`、`diagnostic`。升级后重新验收。
 
-## 用 Cargo 安装 0.4.0
+## 用 Cargo 安装 0.4.1
 
 准备本地 Git 仓库、Rust 1.88 或更高版本、Clippy 和 rustfmt。只用 L0 无需安装 Python、证明工具或配置 GitHub。请在自己的项目目录执行，Reins 源码仓库有指向开发版的 Cargo 别名。
 
 ```sh
-cargo install cargo-reins --version 0.4.0 --locked
+cargo install cargo-reins --version 0.4.1 --locked
 cargo reins --version
 ```
+
+## 验证在哪个环境运行
+
+运行 `cargo reins doctor --lang zh` 查看各步骤的执行环境和工具。Windows 上的 `verify` 通过 WSL 运行 Kani。Windows GNU 版还会通过 WSL 运行覆盖率和变异测试。MSVC 版在设置了 `REINS_WSL` 时也会把这两步交给 WSL。请在两边安装相同版本的 CLI，升级后重新运行 `verify`。
+
+Linux 和 WSL 需要 util-linux 提供的 `/usr/bin/prlimit`。Reins 根据可用内存选择 1 至 3 个并发任务，给每个 Cargo 测试程序设置 512 至 2048 MiB 的虚拟地址空间上限，原版测试也适用。此限制不覆盖编译器、整个虚拟机和 Windows 原生测试。请使用 Linux 本机目标，不设置自定义运行器。Rust 内存分配失败不计入捕获数，超时沿用原评分规则。
+
+测试中断或分配失败导致无法判定是否达标时，返回「未完成」（退出码 2）。确定得分低于要求时，返回「不通过」（退出码 1）。两种情况都不会交付。用 `cargo reins report --lang zh` 查看上次结果，打开报告中的 `mutants.log` 查看详情。已经完成的证明会保留，等待执行的交付样例在 JSON 中标记为 `pending`。
 
 ### 接入优化内核
 

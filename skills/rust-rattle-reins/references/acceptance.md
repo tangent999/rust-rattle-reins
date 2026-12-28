@@ -2,7 +2,7 @@
 
 [简体中文](acceptance.zh-CN.md)
 
-Use Reins 0.4.0 from the project root. The commands below are local. A remote repository is optional.
+Use Reins 0.4.1 from the project root. The commands below are local. A remote repository is optional.
 
 ## Start with one slow module
 

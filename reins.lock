@@ -7,44 +7,45 @@ version = 3
 ".github/CODEOWNERS" = "sha256:9e74c078a4966c2cec2f3885aa2c54b9f6a0321b87e6cf701d0884c9b7de3b76"
 ".github/workflows/ci.yml" = "sha256:c3f23eb38f1e83961283d415beb0d8744440e66f6cdc00b8370b187581edc179"
 ".reins.toml" = "sha256:61c376dff41d2d5160b2cdf12ac9583174d7fa05c5faccc754c8d5eb39c0d247"
-"Cargo.lock" = "sha256:7cfba04f5199ddd88676ce519213e681d674b86ec541c9c8471844d5cbcc0d16"
+"Cargo.lock" = "sha256:959f82b19ae834d59e0d1adf5083acf45ba06ef152dd335c9c1ad4b09e5babe1"
 "Cargo.toml" = "sha256:9624d77c0578324cd806b999808b52b439cdaef350400137490d3c0a826fda6c"
 "clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
-"crates/cargo-reins/Cargo.toml" = "sha256:efb2296bc8e2f01a694b507cca063cc687e91506c5c5de2121ad52182cc1aa09"
-"crates/cargo-reins/README.md" = "sha256:0445b241ed14d68984a504b2950b8dd04ddc2d5a4c78d8fd2724371c9125235a"
-"crates/cargo-reins/README.zh-CN.md" = "sha256:a12df3b6d306d90e71d0714765d30147644dce67a0164dc6e9fabad1112d60b3"
-"crates/cargo-reins/src/acceptance.rs" = "sha256:a629198b59e58de43a90f01c7fa47389841fde354cf57fc003fda5a2df948c21"
+"crates/cargo-reins/Cargo.toml" = "sha256:275eb2e379b9c05ead3ee6ceccf217722b3afaf5952b0dece144fbb732fe3a53"
+"crates/cargo-reins/README.md" = "sha256:ca577b01e02d2f7a710b2530a9bd438900581d946828003926f669eb47ad7398"
+"crates/cargo-reins/README.zh-CN.md" = "sha256:ba2b249c180c3152a193333a86900be719bdfad311ac2df5597d97479eb2f12a"
+"crates/cargo-reins/src/acceptance.rs" = "sha256:e49813ee253158a451e28ef96332a5719c510bf4f1a9a8a1c1a03b0d6f35c490"
 "crates/cargo-reins/src/audit.rs" = "sha256:66ef9fa9208d2049ca5cabd793984979be2f1d3f324711e3e8ae9361b8c5688b"
 "crates/cargo-reins/src/config.rs" = "sha256:9bd73eb6188a4aec090b70acf67d83d7a09400284d0a5cde2345d7a8174764ca"
 "crates/cargo-reins/src/evidence.rs" = "sha256:aa0eb7077ba0a7ab267ca257601370bf8b95dcc47413f430e4f5084525e5da5a"
 "crates/cargo-reins/src/lock.rs" = "sha256:5c0183c153e9ea8bc2707db3514656dda22e227ef3347f7e20ac25acfaf142ee"
-"crates/cargo-reins/src/main.rs" = "sha256:50e123f877e7094bf6445574c7049f8ef3f032f07d41ed5ab06807a03e902a85"
+"crates/cargo-reins/src/main.rs" = "sha256:1a8b03e15d6ee45e7df4f2e924710d77ee36ad652c0536d9bffed8f717c714f5"
 "crates/cargo-reins/src/manifest.rs" = "sha256:3a81c7dc97cd838a8504d89377204964389f99fad2544efac21cb3ac71b25a2f"
 "crates/cargo-reins/src/measure.py" = "sha256:afc6b0974a8f75443abfe09d52d884f418c07802a460bb5601f904585df05b70"
-"crates/cargo-reins/src/metrics_l1.rs" = "sha256:b7f307a60f2432d32fbc815cc88684ddb06d594dfac7b61acbafa45144aff624"
+"crates/cargo-reins/src/metrics_l1.rs" = "sha256:89928dcbf8cffd669368be791754e0af695e7cd86e5a34f81aa9864ed899327d"
 "crates/cargo-reins/src/module_review.rs" = "sha256:15f442fb8c4e6cc7606a203eb1e018eb1427fc11736833a2ffed3a53c927ca2a"
+"crates/cargo-reins/src/mutation.rs" = "sha256:8b9583c97b5cdb101e9f5c0635d80c886156664f77b719b393efc2eea15dc091"
 "crates/cargo-reins/src/scope.rs" = "sha256:36b19c3e4b6be005bbcc399e4de8af2989ea0473fd5e8b02040372401d1812bd"
-"crates/cargo-reins/src/specification.rs" = "sha256:acf55985b6b0ef2048de1d5ad3f2286b54652cdcab373c4a50f2fc0946abe65d"
+"crates/cargo-reins/src/specification.rs" = "sha256:3e3a10353135846505138d380b498d74967b74ee12f40df03a6928ff28b69c8a"
 "crates/cargo-reins/src/verify_l2.rs" = "sha256:3c02f7d2293710a38ca0b9b657af56fb94fe916fa969f2dad095303f957cf482"
 "crates/cargo-reins/src/verify_l3.rs" = "sha256:eaeeac3025cf769b9b43b3943378ea525cc76d73423a7449ce81707b4caaa2aa"
-"crates/cargo-reins/src/wsl.py" = "sha256:9db0f2f4f04fca5914de459994895aa918466f12e5298f22fae3b1119845e74b"
+"crates/cargo-reins/src/wsl.py" = "sha256:9ac347794cad9bc0f0d90238bbcb09f08e0d4fcee81091dabd4e2a139e2c351a"
 "crates/cargo-reins/templates/AGENTS.md" = "sha256:45c7e7d0ddd17b37f10b001d73c893ccf61b30f4ca80d7846fd29a0a8ff9edbc"
 "crates/cargo-reins/templates/AGENTS.zh-CN.md" = "sha256:0be72a147c291ebbb3e3bf7c8b9bd3573a9b9da17eac4eaac865e5244f6adf98"
 "crates/cargo-reins/templates/CLAUDE.md" = "sha256:336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"
 "crates/cargo-reins/templates/CLAUDE.zh-CN.md" = "sha256:48652d5e2b6822c0f33a678b8ef9636e556134521993203ffe75a1d8b7432f68"
 "crates/cargo-reins/templates/SKILL.md" = "sha256:d32510411f3e956a11fc2c706407db34b48aaa9411ab12307b9c3982f026a9fb"
 "crates/cargo-reins/templates/SKILL.zh-CN.md" = "sha256:8bfa8e439ffe712090320e4c24d1520db14101d9bc5aee6dd17e4d70632587b3"
-"crates/cargo-reins/templates/acceptance.md" = "sha256:125d17efd8340e310138f070bbb34aaa9d1840972457a778dbc7952c1b4fe19f"
-"crates/cargo-reins/templates/acceptance.zh-CN.md" = "sha256:5f48f4a1ea7936c91e87734392216e447c5f983652aeb6e6273f42f7413d70dc"
+"crates/cargo-reins/templates/acceptance.md" = "sha256:f366015739b45244e61bc4a922a3ad5561070d342ecc427a8c98a45dbb88df27"
+"crates/cargo-reins/templates/acceptance.zh-CN.md" = "sha256:98b920b33a3ac14c56c6fcdad469153f6bcd824b3067a2676f87ad43ff2b48df"
 "crates/cargo-reins/templates/clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
-"crates/cargo-reins/templates/l0-l3-setup-and-zero-check.md" = "sha256:14c0c367d7b638a7a440941c4a573b8b8556a7f0fb50a92e49fa043315fee1de"
+"crates/cargo-reins/templates/l0-l3-setup-and-zero-check.md" = "sha256:82cc72ef2c5789d0aec99ddedfe89e1aec080692793d992ff5cae428eef344d8"
 "crates/cargo-reins/templates/l0-l3-setup-and-zero-check.zh-CN.md" = "sha256:c35c29b2234ed6deec84f6bef333e78c3ccc6bebc6a0af4b2c085357c920a860"
 "crates/cargo-reins/templates/lint-cheatsheet.md" = "sha256:349b27c4b84ee3ac42503e5be1ced1203834eafbd481c3c267b246ad7d36d3e0"
 "crates/cargo-reins/templates/lint-cheatsheet.zh-CN.md" = "sha256:67d2b64d7a22d2b62089ac965bc626bbd251e190628834e95974bf4e6a433732"
 "crates/cargo-reins/templates/lints_package.toml" = "sha256:1f939b6ea9581f39a9198fddd55fd397ce20011ee123feebf31c9e325b12f82a"
 "crates/cargo-reins/templates/lints_workspace.toml" = "sha256:3725dc25cea460645b87171819d1e4fbda9d1449b209b9425b7516e7c195b135"
-"crates/cargo-reins/templates/local-delivery.md" = "sha256:6c876f22688ad53f001db8b87c67803ee1acc7e1fd2c4edef543430201b829cf"
-"crates/cargo-reins/templates/local-delivery.zh-CN.md" = "sha256:28cb80de1c1893482c151a5e5bf23cd04f1d781f7f919df6d1537acac56d74d5"
+"crates/cargo-reins/templates/local-delivery.md" = "sha256:5b5d370efd04bc3d3b4bf28a59ac802aa480c77d9cb823cc585237c186bea770"
+"crates/cargo-reins/templates/local-delivery.zh-CN.md" = "sha256:4dcb58ca406a46f4f83767b11d7545413e1f7033cdee247385f6921b6b99745e"
 "crates/cargo-reins/templates/workflow.md" = "sha256:91fe297e3b28ce1ca7ac549c56b0511d70fc48d3be4fdde4594ed971bec4ad2d"
 "crates/cargo-reins/templates/workflow.zh-CN.md" = "sha256:58be70d57bf5ac3638244fe220c7574ce1c336ff871ac5dfe5db60aed2fa968f"
 "crates/reins-contracts-macros/Cargo.toml" = "sha256:acdc8336550cca29c1a4a90f7675ce704306122deb7fea99e870662db1428cf4"
@@ -76,8 +77,10 @@ version = 3
 "tests/regression/tests/release_regression.rs" = "sha256:1d0cb4c81dc7159441a09e21adefa795c1a3261cd6905c984649f2cdf29764fd"
 
 [tests]
-count = 57
+count = 60
 names = [
+    "cargo-reins::acceptance::tests::interrupted_mutations_do_not_imply_a_low_score",
+    "cargo-reins::acceptance::tests::prior_proofs_stay_visible_while_release_cases_wait",
     "cargo-reins::acceptance::tests::static_inventory_does_not_count_as_proof",
     "cargo-reins::audit::tests::allows_clean_verus_only_ghost_use_imports",
     "cargo-reins::audit::tests::catches_e2_cfg_attr_ignore_and_dead_cfg_and_expect",
@@ -95,6 +98,7 @@ names = [
     "cargo-reins::manifest::tests::enforces_l3_verus_metadata_and_controlled_lint_relaxation",
     "cargo-reins::metrics_l1::tests::parses_cargo_mutants_outcomes_json",
     "cargo-reins::metrics_l1::tests::parses_llvm_cov_json_and_filters_to_member_src",
+    "cargo-reins::mutation::tests::memory_pressure_reduces_parallelism",
     "cargo-reins::specification::tests::hints_and_domain_changes_are_not_proofs",
     "cargo-reins::specification::tests::only_actual_matching_proof_steps_count",
     "cargo-reins::specification::tests::spec_links_reject_ambiguous_and_unknown_evidence",

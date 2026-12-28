@@ -1,37 +1,60 @@
-# 本地验收
+# 在已有 Rust 项目中接入 Reins
 
-[English](local.md) · [文档目录](README.zh-CN.md)
+[English](local.md) · [文档导航](README.zh-CN.md) · [先用新项目试一遍](../README.zh-CN.md#快速上手)
 
-## 1. 安装工具
+从项目根目录开始，也就是根 `Cargo.toml` 所在的目录。最好先把手头的修改提交或暂存，方便辨认初始化改了哪些文件。项目已经有 `.reins.toml` 和 `reins.lock` 时，先运行 `cargo reins doctor --lang zh`，然后直接看[验收一次改动](#验收一次改动)。
 
-在 Git 项目中使用 Rust 1.88 或更高版本。L0 需要 Cargo、Clippy 和 rustfmt。在自己的应用目录执行以下命令。Reins 源码仓库里的 `cargo reins` 会使用本地开发版本。
+## 安装命令行工具
 
 ```sh
+rustup component add clippy rustfmt
 cargo install cargo-reins --locked
 cargo reins --version
-cargo reins doctor --lang zh
 ```
 
-`doctor` 会列出实际选择的范围、检查项和工具版本。可选的 `setup` 命令需要 Python 3.11 或更高版本，默认只展示计划和空间估算。核对后再决定是否使用 `--apply`。Windows 上的 Kani 由 WSL 执行。GNU 目标也使用 WSL 跑覆盖率和变异测试，MSVC 设置 `REINS_WSL` 后也能走相同流程。两边须安装相同版本的 CLI。Verus、离线复验和临时切换工具链见[工具选择](performance.zh-CN.md)。
+需要 Git 和 Rust 1.88 或更高版本。已经装好 Clippy 和 rustfmt 可以跳过第一行。请在自己的项目中使用安装好的 CLI。Reins 源码仓库设置了 [Cargo 别名](../.cargo/config.toml)，会直接运行仓库中的源码。
 
-## 2. 根据项目选一个入口
+## 选定范围
 
-| 起点 | 命令 | 接下来做什么 |
+| 你打算从哪里开始 | 预览命令 | 作用 |
 |---|---|---|
-| 新项目 | `cargo reins init --dry-run` | 检查改动，确认后运行 `cargo reins init` |
-| 大型工作区 | `cargo reins init -p exporter -p geometry --dry-run` | 核对所选包名后再去掉 `--dry-run` |
-| 只有一个函数慢 | `cargo reins init --module src/export --dry-run` | 查看所属包和调用方，再改代码 |
-| 已接入 | `cargo reins doctor --lang zh` | 保留已有策略和基线 |
+| 整个工作区 | `cargo reins init --dry-run` | 查看将要添加的文件和编译限制 |
+| 两个包 | `cargo reins init -p exporter -p parser --dry-run` | 只把指定的包纳入验收 |
+| 一个模块 | `cargo reins init --module src/export --dry-run` | 查看模块属于哪个包、哪些地方可能调用它，不改项目策略 |
 
-`init` 生成英文 Agent 指令，基线需要单独批准。用 `cargo reins inspect --module src/export --test-filter exports --caller ui` 做定向检查。正式验收仍按包执行。没有选中的界面包不能继承计算内核的证明。
+前两种方式确认预览后，去掉 `--dry-run` 再执行一次。只看模块时，接下来用 [`inspect`](acceptance.zh-CN.md#检查模块和调用方)。用 `git status --short` 查看新增文件，用 `git diff` 查看已有文件的变化。项目已配置 lint 时，注意哪些规则需要手动合并。即使终端使用 `--lang zh`，生成的 Agent 指引也统一为英文。
 
-## 3. 写明结果，审阅基线
+## 从够用的等级开始
 
-先写[行为约定](acceptance.zh-CN.md)，包括输入范围、预期字节、错误行为和允许误差。写文件的程序可以用 `reins-acceptance.toml` 的 `file_before` 和 `file_after` 检查导出失败时已有文件是否保持原样。每个样例都在新目录运行，直接进程默认超时为 30 秒。
+新接入的包默认使用 L0。准备好测试或证明代码后，再按需向 `.reins.toml` 添加 `[levels]`。下例假设三个包都在验收范围内，包名应与各自 `Cargo.toml` 中的 `name` 一致。
 
-核对 `Cargo.toml`、`.reins.toml`、测试、规格和可信依赖。只有项目所有者或明确获得授权的人才应执行 `cargo reins lock` 并提交审阅后的基线。把 `reins.lock` 的副本放在项目外，由独立权限保管。改需求前，用 `cargo reins spec --proposal candidate.toml --lang zh` 先看影响。
+```toml
+[levels]
+exporter = "L1"
+parser = "L2"
+geometry = "L3"
+```
 
-## 4. 验收实际使用的程序
+| 等级 | 项目要准备什么 | 额外工具 |
+|---|---|---|
+| L0 | 修复编译、lint 和测试报错 | 无 |
+| L1 | 覆盖正常流程和错误处理，检查测试能否发现故意引入的错误 | `llvm-tools-preview`、`cargo-llvm-cov` 和 `cargo-mutants` |
+| L2 | 给公开函数编写契约，配上对应的验证入口 | L1 工具和 Kani |
+| L3 | 在 `verus!` 内编写实现和规格 | 覆盖率工具，以及相互兼容的 Verus、Rust、vstd 和求解器 |
+
+变异测试默认针对 L1 和 L2 包。只有在 L3 包也维护 Kani 验证入口时，才需要开启 `[l3].also_require_kani`。可参考[本仓库的实际配置](../.reins.toml)。
+
+运行 `cargo reins doctor --lang zh` 查看本次具体要跑哪些检查。装有 Python 3.11 或更高版本时，还可以用 `cargo reins setup` 预览工具清单、磁盘空间和安装命令，确认后再加 `--apply`。Verus 版本匹配和离线使用见[工具链配置](performance.zh-CN.md#工具链与证明复用)。
+
+在 Windows 上，Kani 通过 WSL 执行，两边需要安装相同版本的 CLI。Windows GNU 工具链还会通过 WSL 运行覆盖率和变异测试。使用 MSVC 时，可设置 `REINS_WSL=1` 让这两项也走 WSL。以 `doctor` 显示的执行平台为准。
+
+## 首次确认基线
+
+1. 把关键行为写成[验收用例](acceptance.zh-CN.md)，检查包范围、规则、参考实现和测试。
+2. 由你或你明确授权的人运行 `cargo reins lock`。检查生成的 `reins.lock`，和认可的文件一起提交。`Cargo.lock` 记录依赖版本，`reins.lock` 记录受保护的输入和测试、证明清单。
+3. 需要独立验收时，把 `reins.lock` 另存到项目外，确保 AI 没有写权限。仅仅复制到同一账号可写的另一目录，仍然可能被一起改掉。
+
+## 验收一次改动
 
 ```sh
 cargo reins check
@@ -39,16 +62,14 @@ cargo reins verify --fresh --baseline ../approved/reins.lock --lang zh
 cargo reins report --lang zh
 ```
 
-把外部锁路径换成你保存的位置。省略 `--baseline` 时使用项目内的锁。自动化程序可加 `--json`。保存带编号的报告、日志和 Release 文件，直接使用报告指向的程序。重新编译生成的文件需要重新验收。用 `report` 检查输入和产物是否过期。
+把示例路径换成你批准的锁文件副本。本地试用也可以直接运行 `cargo reins verify --lang zh`，默认使用项目里的锁。开发过程中用 `check` 快速检查。交付前用 `verify` 跑完对应等级的检查，构建 Release 产物并执行已配置的验收用例。`report` 可以回看最近一次结果，检查它是否仍然有效。
 
-| 退出码 | 如何处理 |
-|---|---|
-| 0 | 在报告列明的范围内使用已核对的文件 |
-| 1 | 处理失败的要求或实现，再次验收 |
-| 2 | 补齐缺少的工具、超时或无法判断的必需项等证据 |
+| 退出码 | 含义 | 接下来怎么做 |
+|---|---|---|
+| 0 | 选定范围内的检查通过 | 确认没有漏掉需要的包，核对程序路径和哈希 |
+| 1 | 有要求未满足 | 看失败用例或日志。实现有误就修代码，有意变更需求则单独审核 |
+| 2 | 缺少足够的证据 | 处理缺工具、超时、必要检查结果未知或报告过期等问题，再运行一次 |
 
-`check`、`doctor` 和 `inspect` 成功都不能批准交付。一次失败后不要拿上次的成功记录代替。要独立验收，请通过绝对路径运行由你保管、Agent 无权修改的验收工具。
+脚本调用时加 `--json`。把带编号的报告目录和对应产物一起保存。源码、基线或可执行文件变了，就重新验收。最近一次验收失败时，之前的成功记录不能用于交付。
 
-## 5. 排查未完成项
-
-Linux 变异测试使用 util-linux 的 `prlimit`，同时运行一到三个工作进程。512–2048 MiB 的地址空间限制分别作用于各测试进程，包括未做变异的基准测试。编译器和整机不受该上限约束。内存分配失败不会获得捕获分数。请检查 `mutants.log` 并补齐证据。确认低于门槛时仍判为失败。参阅[信任边界](../THREAT_MODEL.zh-CN.md)和[证明复用](performance.zh-CN.md)。
+**遇到锁文件不匹配时**，先对照已批准的提交查看哪些受保护文件变了。确实需要调整规则时，先审查变更，再批准新基线。详见[可信边界](../THREAT_MODEL.zh-CN.md)。

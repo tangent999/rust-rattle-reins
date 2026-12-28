@@ -1,23 +1,33 @@
-# Reins guides
+# Using Reins
 
-[简体中文](README.zh-CN.md) · [Project overview](../README.md)
+[简体中文](README.zh-CN.md) · [Project overview](../README.md) · [Quick start](../README.md#quick-start)
 
-| Task | Start here | What to look for |
+## What do you want to do?
+
+| Goal | Guide | What you'll have at the end |
 |---|---|---|
-| Set up a checkout | [Local verification](local.md) | Exact packages, required tools and who approves the baseline |
-| Describe behavior | [Acceptance cases](acceptance.md) | Normal inputs, boundary values, rejection and unchanged outputs |
-| Work on one slow function | [Module inspection](acceptance.md) | The owner package and its callers |
-| Compare implementations | [Performance experiments](performance.md) | Exact output, paired trials, peak memory and workload limits |
-| Read the numbers | [Benchmarks](benchmarks.md) | Controls, raw measurements, regressions and uncertainty |
-| Review assurance | [Threat model](../THREAT_MODEL.md) | What a clean result covers and what you still have to review |
+| Try Reins without changing an existing project | [Run the greeting example](../README.md#quick-start) | A passing build and a reproducible output mismatch |
+| Adopt it in an existing workspace | [Local setup](local.md) | A reviewed package list, toolchain and baseline |
+| Check one module and its callers | [Module inspection](acceptance.md#inspect-a-module) | A list of affected files and targeted test results |
+| Tell an agent what must stay true | [Executable acceptance cases](acceptance.md) | A case that catches partial output or a damaged file |
+| Decide between implementations | [Performance guide](performance.md) | A paired comparison with a memory limit and validation inputs |
+| Check the performance claims | [Sculta and kernel benchmarks](benchmarks.md) | Raw trials, controls and reproduction steps |
+| Decide what a pass means | [Threat model](../THREAT_MODEL.md) | The assumptions behind the result and the checks you still own |
 
-## Components and maintenance
+## Which package do I need?
 
-- [CLI](../crates/cargo-reins/README.md) · [Contracts](../crates/reins-contracts/README.md) · [Trusted operations](../crates/reins-proved-ops/README.md) · [Verified kernels](../crates/reins-verus-kernel/README.md)
-- [Test commands](../tests/README.md) · [Release notes](../CHANGELOG.md) · [Archived kernel measurements](performance-0.3.1.md)
+Install [`cargo-reins`](../crates/cargo-reins/README.md) to verify a project. The libraries below are optional. You can also use the kernel library without the CLI.
 
-## Working with an agent
+| Package | Use it for |
+|---|---|
+| [`reins-contracts`](../crates/reins-contracts/README.md) | Writing preconditions, postconditions and loop invariants for Kani |
+| [`reins-verus-kernel`](../crates/reins-verus-kernel/README.md) | Calling a verified codec, search, gather, sparse matrix or decimal routine from ordinary Rust |
+| [`reins-proved-ops`](../crates/reins-proved-ops/README.md) | Implementing an L3 kernel with Verus specifications for low-level operations |
 
-The [agent contract](../AGENTS.md) and [skill](../skills/rust-rattle-reins/SKILL.md) are maintained in English. Keep the acceptance criteria under your control. Try this request in a project that already has a baseline.
+## Follow a working example
 
-> Optimize only the export module. Preserve the public interface, error behavior and output bytes. Check the calling application. Compare Release builds on my inputs and a separate validation set. Reject changes that increase peak memory by more than 10%. Run fresh verification against my external baseline. Return the exact executable path, report and measurements, including failures. Keep the original implementation if the speedup is uncertain.
+- **Bounded proof.** Read the [reference codec](../crates/reins-demo/src/spec_oracle.rs), [optimized implementation](../crates/reins-demo/src/fast_codec.rs) and [Kani harnesses](../crates/reins-demo/tests/kani_proofs.rs) together. Check the input sizes before interpreting the result.
+- **Deductive proof.** Compare the [codec specification](../crates/reins-verus-kernel/src/spec_codec.rs) with the [encoder](../crates/reins-verus-kernel/src/encode_kernel.rs). The [acceptance file](../reins-acceptance.toml) links specific requirements to their proof targets.
+- **Application behavior.** Run the [test suites](../tests/README.md). Their decimal exporter and independent consumer exercise both valid and invalid input.
+
+[Agent contract](../AGENTS.md) · [Agent skill](../skills/rust-rattle-reins/SKILL.md) · [Release notes](../CHANGELOG.md) · [Archived measurements](performance-0.3.1.md)

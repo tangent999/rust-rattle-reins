@@ -448,6 +448,8 @@ impl ReinsConfig {
             ".reins.toml",
             "reins-acceptance.toml",
             "tests/local_acceptance.py",
+            "tests/performance.py",
+            "tests/component_consumer.py",
             LOCK_FILE_NAME,
             ".cargo/config.toml",
             ".cargo/config",

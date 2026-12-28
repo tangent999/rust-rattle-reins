@@ -30,6 +30,7 @@ impl Fields for Value {
             .or_insert(Value::Null))
     }
 }
+mod proof_cache;
 type Inputs = BTreeMap<String, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -137,19 +138,22 @@ fn wsl(root: &Path, gate: &str, inputs: Option<&Inputs>) -> Result<Output, Strin
     if inputs.is_none() {
         cmd.arg("probe");
     }
-    let stdout = dir.join("out");
-    let stderr = dir.join("err");
-    let status = cmd
+    let mut output = cmd
         .stdin(fs::File::open(manifest).map_err(err)?)
-        .stdout(fs::File::create(&stdout).map_err(err)?)
-        .stderr(fs::File::create(&stderr).map_err(err)?)
-        .status()
+        .output()
         .map_err(err)?;
-    Ok(Output {
-        status,
-        stdout: fs::read(stdout).map_err(err)?,
-        stderr: fs::read(stderr).map_err(err)?,
-    })
+    // WSL launcher errors can be UTF-16LE on Windows, unlike Linux stdout.
+    if !output.status.success() && output.stdout.contains(&0) {
+        let wide = output
+            .stdout
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect::<Vec<_>>();
+        output.stdout = String::from_utf16_lossy(&wide).into_bytes();
+    }
+    Ok(output)
 }
 fn probe(cmd: &mut Command) -> String {
     cmd.output()
@@ -177,7 +181,8 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
                     String::from_utf8_lossy(&out.stdout).trim().to_string()
                 } else {
                     format!(
-                        "{}\nWSL tool unavailable",
+                        "{} {}\nWSL tool unavailable",
+                        String::from_utf8_lossy(&out.stdout).trim(),
                         String::from_utf8_lossy(&out.stderr).trim()
                     )
                 }
@@ -188,6 +193,21 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
                 let verus = path.with_file_name(if cfg!(windows) { "verus.exe" } else { "verus" });
                 if verus.is_file() {
                     *v.slot("verus_sha256")? = json!(hash(&verus)?);
+                    for name in [
+                        "z3",
+                        "rust_verify",
+                        "libvstd.rlib",
+                        "vstd.vir",
+                        "version.json",
+                    ] {
+                        let mut sibling = path.with_file_name(name);
+                        if cfg!(windows) && sibling.extension().is_none() {
+                            sibling.set_extension("exe");
+                        }
+                        if sibling.is_file() {
+                            *v.slot(&format!("{name}_sha256"))? = json!(hash(&sibling)?);
+                        }
+                    }
                 }
             }
             *v.slot(name)? = json!(
@@ -290,7 +310,14 @@ fn build_environment() -> Result<String, String> {
                 | "RUSTC_WRAPPER"
                 | "RUSTC_WORKSPACE_WRAPPER"
                 | "CARGO_BUILD_TARGET"
+                | "RUSTUP_HOME"
+                | "KANI_FLAGS"
+                | "VERUS_EXTRA_ARGS"
+                | "CARGO_HOME"
         ) || name.starts_with("CARGO_PROFILE_")
+            || name.starts_with("CARGO_FEATURE_")
+            || name.starts_with("CARGO_CFG_")
+            || name.starts_with("CARGO_BUILD_")
             || name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS")
         {
             options.insert(name.into_owned(), value.to_string_lossy().into_owned());
@@ -355,6 +382,7 @@ fn gate_run(
             ));
         }
     }
+    let cached = proof_cache::load(&ws.root, opts, report)?;
     let gates = report
         .field("plan")
         .as_array()
@@ -366,6 +394,12 @@ fn gate_run(
             "→ {gate} [{}]",
             if linux(gate) { "WSL" } else { env::consts::OS }
         );
+        if let Some(old) = &cached
+            && proof_cache::reuse(old, gate, dir, report)?
+        {
+            eprintln!("  reused trusted {gate} receipt");
+            continue;
+        }
         let out =
             child(ws, gate, files, opts, dir).map_err(|e| format!("incomplete {gate}: {e}"))?;
         let log = format!(
@@ -441,7 +475,8 @@ fn gate_run(
             .ok_or("missing steps")?
             .push(json!({
                 "name": gate, "platform": platform(gate), "status": status,
-                "exit": out.status.code(), "proof_count": count, "log": path, "summary": details
+                "exit": out.status.code(), "proof_count": count, "log": path, "summary": details,
+                "log_sha256":hash(&path)?
             }));
         if status != "passed" {
             if gate == "mutants" {
@@ -606,6 +641,11 @@ fn display(v: &Value, opts: &Options) {
     if opts.command == "doctor" {
         println!(
             "{} {}",
+            opts.tr("Tool selection", "工具选择依据"),
+            v.field("selection")
+        );
+        println!(
+            "{} {}",
             opts.tr("Execution", "执行环境"),
             v.field("execution")
         );
@@ -624,6 +664,12 @@ fn display(v: &Value, opts: &Options) {
                 label(step.field("status").as_str().unwrap_or("?")),
                 step.field("platform").as_str().unwrap_or("?")
             );
+            if let Some(source) = step.field("reused_from").as_str() {
+                println!(
+                    "    {} {source}",
+                    opts.tr("Reused proof from", "复用已核准的证明")
+                );
+            }
             if let Some(items) = step.field("summary").as_array() {
                 for item in items.iter().filter_map(Value::as_str).filter(|line| {
                     line.contains("package ")
@@ -857,7 +903,15 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
         "isolated":false, "profile":"release", "features":"Cargo defaults",
         "build_env_sha256":build_environment()?,
         "tool_sha256":hash(&env::current_exe().map_err(err)?)?,
-        "proof_cache":"disabled; fresh run",
+        "workspace":ws.root,
+        "selection":gates.iter().map(|g|(*g,match *g {
+            "kani"=>"L2 / also_require_kani / explicit",
+            "verus"=>"L3 / explicit",
+            "coverage"=>"L1+ / explicit",
+            "mutants"=>"L1 or L2 / explicit",
+            _=>"all levels"
+        })).collect::<BTreeMap<_,_>>(),
+        "proof_cache":"fresh run",
         "scope_notes": ["External dependency behavior is outside scope.", "Kani covers only the domain of each harness.",
                         "Verus assumes the specs and trusted primitives. Ordinary mutations exclude macro bodies."]
     });
@@ -882,6 +936,9 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
     fs::write(&latest, data.to_string()).map_err(err)?;
     let result = inputs(&ws.root).and_then(|files| {
         *data.slot("input")? = json!(fingerprint(&files)?);
+        if gates.iter().any(|g| matches!(*g, "kani" | "verus")) {
+            *data.slot("resolution")? = json!(proof_cache::resolution(&ws.root, &files));
+        }
         fs::write(
             dir.join("inputs.json"),
             serde_json::to_vec_pretty(&files).map_err(err)?,

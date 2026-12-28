@@ -4,6 +4,8 @@ description: Write, optimize, and verify standard Rust code under tiered L0–L3
 license: Apache-2.0
 ---
 
+For benchmarks, optimization and tool profiles read [the experiment guide](references/performance.md). Never self-approve a proof digest.
+
 > **Local workflow** — Start with [local delivery](references/local-delivery.md).
 > Use `cargo reins check` during development. Formal verification runs Release tests and all declared proof gates.
 > Historical zero-check names describe optimization goals. Confirm generated code on each target.

@@ -18,3 +18,28 @@ fn decimal_boundaries_and_consecutive_appends_preserve_the_prefix() {
         assert_eq!(bytes, oracle.as_bytes());
     }
 }
+
+#[test]
+fn bounded_buffer_matches_reference_without_partial_writes() {
+    use reins_verus_kernel::{append_bounded, append_decimal_line};
+    for n in [i64::MIN, -42, 0, 7, 100, i64::MAX] {
+        let mut formatted = Vec::new();
+        append_decimal_line(&mut formatted, n);
+        assert_eq!(formatted, format!("{n}\n").as_bytes());
+        for limit in 0..=25 {
+            let mut buf = b"seed".to_vec();
+            let mut expected = buf.clone();
+            let fits = expected.len().saturating_add(formatted.len()) <= limit;
+            if fits {
+                expected.extend_from_slice(&formatted);
+            }
+            assert_eq!(append_bounded(&mut buf, &formatted, limit), fits);
+            assert_eq!(buf, expected);
+        }
+    }
+    let mut bytes = vec![255];
+    assert!(append_bounded(&mut bytes, &[], 1));
+    assert!(!append_bounded(&mut bytes, &[], 0));
+    assert!(append_bounded(&mut bytes, &[0, 255], usize::MAX));
+    assert_eq!(bytes, [255, 0, 255]);
+}

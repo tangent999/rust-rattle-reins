@@ -6,12 +6,12 @@
 
 [双语示例与升级说明](acceptance.zh-CN.md) · [English](acceptance.md)。JSON 第 2 版状态字段使用 `passed`、`failed`、`incomplete`、`diagnostic`。升级后重新验收。
 
-## 用 Cargo 安装 0.4.1
+## 用 Cargo 安装 0.5.0
 
 准备本地 Git 仓库、Rust 1.88 或更高版本、Clippy 和 rustfmt。只用 L0 无需安装 Python、证明工具或配置 GitHub。请在自己的项目目录执行，Reins 源码仓库有指向开发版的 Cargo 别名。
 
 ```sh
-cargo install cargo-reins --version 0.4.1 --locked
+cargo install cargo-reins --version 0.5.0 --locked
 cargo reins --version
 ```
 
@@ -30,7 +30,7 @@ Linux 和 WSL 需要 util-linux 提供的 `/usr/bin/prlimit`。Reins 根据可�
 用上面的安装命令升级 CLI。只升级 CLI 不会改变应用的算法。要在目标包使用本次的性能优化，请在目标包目录运行：
 
 ```sh
-cargo add reins-verus-kernel@0.4.0
+cargo add reins-verus-kernel@0.5.0
 ```
 
 在工作区根目录也可追加 `-p 目标包名`。先审阅 Cargo.toml、Cargo.lock 的依赖变化。保留测试和原有基线，待人批准后再更新锁。
@@ -44,7 +44,7 @@ cargo add reins-verus-kernel@0.4.0
 
 ## 从 0.2.x 升级
 
-1. 在目标项目外运行上述安装命令，确认 `cargo reins --version` 输出 0.4.0。进入原项目执行 `cargo reins doctor`，核对包、等级和工具。
+1. 在目标项目外运行上述安装命令，确认 `cargo reins --version` 输出 0.5.0。进入原项目执行 `cargo reins doctor`，核对包、等级和工具。
 2. 保留已有配置和 Agent 文件，手动对照[新版 Agent 指南](../skills/rust-rattle-reins/references/local-delivery.md)。开发循环改用 `cargo reins check`。旧版 verify 只完成开发检查。
 3. 检查 Cargo.lock、可选的 reins-acceptance.toml 和受保护文件。若使用底层库，升级前移除对 proved_unreachable 的调用并处理不可达分支。按需更新依赖版本，复测 Release 性能。
 4. 确认原有测试和证明入口完整。由人批准基线变更，运行 `cargo reins lock`，对照差异并提交。随后执行完整验收。保留原提交和旧锁以便复查。

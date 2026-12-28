@@ -2,7 +2,7 @@
 
 Safe Rust library for LZ-style encoding and decoding, sorted batch searches,
 indexed gather, sparse matrix operations and signed decimal output. Use
-`cargo add reins-verus-kernel@0.4.0` to add it to a project. The Cargo library
+`cargo add reins-verus-kernel@0.5.0` to add it to a project. The Cargo library
 runs without a local Verus installation.
 
 ```rust
@@ -30,3 +30,22 @@ specifications, with trusted primitives from `reins-proved-ops`. Compiling
 a downstream crate does not verify that crate. For proof reproduction, see
 the [source workspace](https://github.com/tangent999/rust-rattle-reins/tree/main)
 and [verification guide](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/local.md).
+
+## Decimal lines and bounded buffers
+
+```rust
+use reins_verus_kernel::{append_decimal_line, append_bounded};
+let mut buf = b"id=".to_vec();
+append_decimal_line(&mut buf, -42);
+assert_eq!(buf, b"id=-42\n");
+assert!(!append_bounded(&mut buf, b"more", 8));
+assert_eq!(buf, b"id=-42\n");
+```
+
+The decimal contract covers every i64, including the minimum, and preserves
+the prefix. The byte limit includes the prefix. A write exceeding the limit
+returns false without changing the buffer. Neither operation guarantees
+allocation success. For a reference implementation use standard decimal
+formatting and a checked length sum before Vec::extend_from_slice. Compare
+the whole application before switching. See tests/component_consumer.py
+in the source workspace for reference, checked and verified measurements.

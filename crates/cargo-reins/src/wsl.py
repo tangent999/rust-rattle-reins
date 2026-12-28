@@ -31,6 +31,12 @@ if len(sys.argv) == 4 and sys.argv[3] == "probe":
         sys.exit("Install util-linux in WSL for /usr/bin/prlimit")
     print(subprocess.check_output(["rustc", "-vV"], text=True).strip(), flush=True)
     command = "llvm-cov" if gate == "coverage" else gate
+    if gate == "kani":
+        for program in ("cargo-kani", "kani"):
+            path = Path(shutil.which(program) or program)
+            if path.is_file():
+                with path.open("rb") as stream:
+                    print(program, hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
     sys.exit(subprocess.call(["cargo", command, "--version"]))
 
 def digest(path):

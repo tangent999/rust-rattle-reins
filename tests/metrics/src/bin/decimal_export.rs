@@ -1,5 +1,5 @@
 //! Sample consumer of the verified kernel. Validate the entire input before emitting it.
-use reins_verus_kernel::append_decimal;
+use reins_verus_kernel::append_decimal_line;
 use std::io::{self, Read, Write};
 
 fn main() -> io::Result<()> {
@@ -16,13 +16,14 @@ fn main() -> io::Result<()> {
     if text.is_empty() {
         io::stdin().read_to_string(&mut text)?;
     }
-    let mut bytes = Vec::new();
+    // One LF per number replaces at least one separator, except the final
+    // LF. Reserve that byte too, even when the input has no trailing space.
+    let mut bytes = Vec::with_capacity(text.len().saturating_add(1));
     for word in text.split_whitespace() {
         let n = word
             .parse::<i64>()
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        append_decimal(&mut bytes, n);
-        bytes.push(b'\n');
+        append_decimal_line(&mut bytes, n);
     }
     match output {
         Some(path) => std::fs::write(path, bytes),
@@ -32,6 +33,7 @@ fn main() -> io::Result<()> {
 
 #[test]
 fn decimal_matches_rust_across_signs_prefixes_and_extremes() {
+    use reins_verus_kernel::append_decimal;
     let mut buf = Vec::with_capacity(32);
     for n in (i64::from(i16::MIN)..=i64::from(i16::MAX)).chain([i64::MIN, i64::MAX]) {
         buf.clear();

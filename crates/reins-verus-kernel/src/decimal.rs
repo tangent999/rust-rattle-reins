@@ -35,4 +35,26 @@ pub fn append_decimal(out: &mut Vec<u8>, n: i64)
         assert(out@ =~= old(out)@ + decimal_bytes(n as int));
     }
 }
+
+/// Write exactly one signed base-10 integer followed by LF, preserving the prefix.
+pub fn append_decimal_line(out: &mut Vec<u8>, n: i64)
+    ensures final(out)@ == (old(out)@ + decimal_bytes(n as int)).push(10u8),
+{
+    append_decimal(out, n);
+    out.push(10);
+}
+
+/// Append the entire slice iff the resulting length is within the caller's
+/// byte limit. The limit includes any existing prefix. Allocation can still fail.
+pub fn append_bounded(out: &mut Vec<u8>, bytes: &[u8], limit: usize) -> (ok: bool)
+    ensures
+        ok == (old(out)@.len() + bytes@.len() <= limit),
+        final(out)@ == (if ok { old(out)@ + bytes@ } else { old(out)@ }),
+{
+    if out.len() > limit || bytes.len() > limit - out.len() {
+        return false;
+    }
+    out.extend_from_slice(bytes);
+    true
+}
 }

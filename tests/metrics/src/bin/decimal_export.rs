@@ -16,7 +16,9 @@ fn main() -> io::Result<()> {
     if text.is_empty() {
         io::stdin().read_to_string(&mut text)?;
     }
-    let mut bytes = Vec::with_capacity(text.len());
+    // One LF per number replaces at least one separator, except the final
+    // LF. Reserve that byte too, even when the input has no trailing space.
+    let mut bytes = Vec::with_capacity(text.len().saturating_add(1));
     for word in text.split_whitespace() {
         let n = word
             .parse::<i64>()

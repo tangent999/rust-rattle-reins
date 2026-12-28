@@ -84,8 +84,9 @@ def number(v, low=0):
 
 def measure(config):
     path = Path(config).resolve()
+    initial_plan = digest(path)
     spec = tomllib.loads(path.read_text(encoding="utf-8"))
-    keys(spec, "input expected rounds warmup seconds max_candidates min_gain_pct max_rss_growth_pct strategies candidate")
+    keys(spec, "input expected rounds warmup seconds max_candidates min_gain_pct max_rss_growth_pct strategies candidate build")
     rounds, warm = spec.get("rounds", 9), spec.get("warmup", 2)
     if type(rounds) is not int or type(warm) is not int or not 3 <= rounds <= 1000 or not 0 <= warm <= 100:
         raise ValueError("Expected 3..1000 rounds and 0..100 warmups")
@@ -93,9 +94,12 @@ def measure(config):
     inp = (path.parent / spec["input"]).resolve()
     expected = path.parent / spec["expected"]
     raw, correct = inp.read_bytes(), expected.read_bytes()
-    identity = dict(input=digest(inp), expected=digest(expected), host=platform.node(),
+    identity = dict(input=hashlib.sha256(raw).hexdigest(), expected=hashlib.sha256(correct).hexdigest(), host=platform.node(),
                     platform=platform.platform(), processor=platform.processor(), rounds=rounds,
                     warmup=warm, metric="end-to-end process wall ns")
+    build = spec.get("build", "not supplied")
+    if not isinstance(build, str) or not build.strip():
+        raise ValueError("build must describe the build command")
     candidates = spec["candidate"]
     cap = spec.get("max_candidates", 10)
     if type(cap) is not int or cap < 1 or not 1 <= len(candidates) <= cap + 1:
@@ -149,7 +153,9 @@ def measure(config):
             r["median_ns"] = statistics.median(r["samples_ns"])
             r["mad_ns"] = statistics.median(abs(t - r["median_ns"]) for t in r["samples_ns"])
             r["max_kib"] = max(r["peak_kib"], default=None)
-    report = dict(environment=identity, plan=digest(path), results=results,
+    if initial_plan != digest(path) or digest(inp) != identity["input"] or digest(expected) != identity["expected"]:
+        raise ValueError("Plan, workload or expected output changed during measurement")
+    report = dict(environment=identity, plan=initial_plan, build=build, results=results,
                   minimum=number(spec.get("min_gain_pct", 0)),
                   memory=spec.get("max_rss_growth_pct"))
     return compare(report)
@@ -190,7 +196,14 @@ def setup(args):
     commands = [["rustup", "toolchain", "install", args.rust, "--profile", "minimal",
                  "--no-self-update", "--component", "clippy,rustfmt" +
                  (",llvm-tools-preview" if args.level != "L0" else "")]]
-    folder = Path.home() / ".reins" / "tools" / args.rust
+    versions = [args.rust, args.level]
+    if args.level != "L0":
+        versions.extend([args.coverage, args.mutants])
+    if args.level == "L2":
+        versions.append(args.kani)
+    if not all(re.fullmatch(r"\d+\.\d+\.\d+", version) for version in versions[2:]):
+        raise ValueError("Expected exact tool versions")
+    folder = Path.home() / ".reins" / "tools" / "-".join(versions)
     if args.level != "L0":
         for name, version in [("cargo-llvm-cov", args.coverage), ("cargo-mutants", args.mutants)]:
             commands.append(["cargo", "+" + args.rust, "install", "--locked", "--root",
@@ -246,7 +259,11 @@ def main():
                or r["memory"] != first["memory"] for r in reports):
             raise ValueError("Incompatible inputs, measurement host or thresholds")
         for additional in reports[1:]:
-            first["results"].extend(additional["results"])
+            original, other = first["results"][0], additional["results"][0]
+            if (original["sha256"] != other["sha256"] or original["argv"][1:] != other["argv"][1:]
+                    or other["error"] or first.get("build") != additional.get("build")):
+                raise ValueError("Cannot combine different or failed baselines")
+            first["results"].extend(additional["results"][1:])
         out = compare(first)
         status = int(out["decision"] == "invalid_baseline")
     else:

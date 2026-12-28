@@ -65,7 +65,9 @@ def fixture(root, scoped):
     base.write_bytes((root / "reins.lock").read_bytes())
     report = json.loads(command(root, cli, "verify", "--baseline", base, "--json"))
     assert report["baseline"] == "external lock"
+    command(root, cli, "report")
     base.write_text("changed")
+    command(root, cli, "report", code=2)
     command(root, cli, "verify", "--baseline", base, "--json", code=1)
     assert report["status"] == "通过" and len(report["cases"]) == 1
     assert report["excluded"] == (["ui"] if scoped else [])
@@ -75,6 +77,14 @@ def fixture(root, scoped):
         command(root, cli, "verify", "-p", "ui", code=1)
     else:
         report = json.loads(command(root, cli, "verify", "--json"))
+        original_flags = env.get("RUSTFLAGS")
+        env["RUSTFLAGS"] = "-C opt-level=1"
+        command(root, cli, "report", code=2)
+        if original_flags is None:
+            del env["RUSTFLAGS"]
+        else:
+            env["RUSTFLAGS"] = original_flags
+        command(root, cli, "report")
         artifact = Path(report["artifacts"]["exporter"]["path"])
         artifact.write_bytes(b"changed")
         command(root, cli, "report", code=2)
@@ -87,6 +97,11 @@ def fixture(root, scoped):
     command(root, cli, "report", code=2)
     if not scoped:
         spec = (root / "reins-acceptance.toml").read_text(encoding="utf-8")
+        write(root, "reins-acceptance.toml", spec + 'file_before="keep"\nfile_after="changed"\n')
+        command(root, cli, "lock")
+        commit(root)
+        failed = json.loads(command(root, cli, "verify", "--json", code=1))
+        assert "file match false" in failed["reason"]
         write(root, "reins-acceptance.toml", spec + "timeout_seconds=1\n")
         command(root, cli, "lock")
         commit(root)

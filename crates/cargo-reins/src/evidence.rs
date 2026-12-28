@@ -36,6 +36,8 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
                     | "exit"
                     | "stderr"
                     | "timeout_seconds"
+                    | "file_before"
+                    | "file_after"
             )
         }) {
             return Err("Unknown field in acceptance case".into());
@@ -75,6 +77,14 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
         };
         let work = dir.join(format!("case-{i}"));
         fs::create_dir(&work).map_err(|e| e.to_string())?;
+        // The verifier only writes a fixed fixture name inside a new per-case directory.
+        let fixture = work.join("output.txt");
+        if t.contains_key("file_before") {
+            if !t.contains_key("file_after") {
+                return Err(format!("case {id}: file_before requires file_after"));
+            }
+            fs::write(&fixture, field("file_before")?).map_err(|e| e.to_string())?;
+        }
         let seconds = match t.get("timeout_seconds") {
             None => 30,
             Some(v) => v
@@ -90,13 +100,19 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
         let stderr = !t.contains_key("stderr")
             || matches_file(&work.join("stderr"), field("stderr")?.as_bytes())
                 .map_err(|e| e.to_string())?;
-        if result.code().map(i64::from) != Some(exit) || !stdout || !stderr {
+        let check_file = t.contains_key("file_after");
+        let output_file = !check_file
+            || (fixture.is_file()
+                && !fixture.is_symlink()
+                && matches_file(&fixture, field("file_after")?.as_bytes())
+                    .map_err(|e| format!("未完成 case {id}: {e}"))?);
+        if result.code().map(i64::from) != Some(exit) || !stdout || !stderr || !output_file {
             return Err(format!(
-                "Case {id} failed: {req} ({} actual exit {result}, stdout match {stdout}, stderr match {stderr})",
+                "Case {id} failed: {req} ({} actual exit {result}, stdout match {stdout}, stderr match {stderr}, file match {output_file})",
                 work.display()
             ));
         }
-        evidence.push(json!({"id":id,"requirement":req,"binary":bin,"kind":"example","exit":exit,"work":work}));
+        evidence.push(json!({"id":id,"requirement":req,"binary":bin,"kind":"example","exit":exit,"work":work,"checked_file":check_file}));
     }
     if let Some(list) = doc.get("hotspot") {
         for item in list.as_array().ok_or("Expected [[hotspot]]")? {

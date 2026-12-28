@@ -39,7 +39,11 @@ exit = 0
 ```
 
 Use a separate case for each error. Set stderr only when byte-exact stderr
-is required. Each case runs in an empty directory using the copied Release binary.
+is required. Each case runs in a new directory using the copied Release binary.
+For a file-writing CLI, pass a relative output argument of output.txt. Specify
+file_after for exact UTF-8 bytes and optionally file_before to seed the file.
+Use equal before and after values for invalid input that must preserve it.
+The per-case timeout_seconds defaults to 30 for the direct process.
 
 ## 4. Optimize within a fixed budget
 Measure first. Try algorithms, layout, buffering, branching, then approved
@@ -48,6 +52,7 @@ proof-backed kernels. Avoid a new dependency unless it pays for itself. Use
 you trust. They run with your permissions. Paths are relative to the plan.
 
 ```toml
+build = "cargo +1.100.1 build --release --locked"
 input = "input.txt"
 expected = "expected.txt"
 rounds = 11

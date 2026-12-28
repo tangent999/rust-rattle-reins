@@ -3,7 +3,16 @@ use reins_verus_kernel::append_decimal;
 use std::io::{self, Read, Write};
 
 fn main() -> io::Result<()> {
-    let mut text = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    let mut args = std::env::args().skip(1).peekable();
+    let output =
+        if args.next_if(|s| s == "--output").is_some() {
+            Some(args.next().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Missing output path")
+            })?)
+        } else {
+            None
+        };
+    let mut text = args.collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         io::stdin().read_to_string(&mut text)?;
     }
@@ -15,7 +24,10 @@ fn main() -> io::Result<()> {
         append_decimal(&mut bytes, n);
         bytes.push(b'\n');
     }
-    io::stdout().write_all(&bytes)
+    match output {
+        Some(path) => std::fs::write(path, bytes),
+        None => io::stdout().write_all(&bytes),
+    }
 }
 
 #[test]

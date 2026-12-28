@@ -179,6 +179,13 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
                 }
             ));
         } else if name == "verus" {
+            if let Some(path) = verify_l3::find_cargo_verus_binary(root) {
+                *v.slot("cargo_verus_sha256")? = json!(hash(&path)?);
+                let verus = path.with_file_name(if cfg!(windows) { "verus.exe" } else { "verus" });
+                if verus.is_file() {
+                    *v.slot("verus_sha256")? = json!(hash(&verus)?);
+                }
+            }
             *v.slot(name)? = json!(
                 verify_l3::find_cargo_verus_binary(root)
                     .map(|p| p.display().to_string())
@@ -248,6 +255,41 @@ pub(crate) fn proof_count(gate: &str, log: &str) -> Option<usize> {
     }
 }
 
+fn check_baseline(root: &Path, external: &Path) -> Result<(), String> {
+    if external
+        .canonicalize()
+        .map_err(err)?
+        .starts_with(root.canonicalize().map_err(err)?)
+        || hash(external)? != hash(&root.join("reins.lock"))?
+    {
+        return Err("独立基线位于仓库内或内容不匹配，请人工审查 reins.lock 的变更".into());
+    }
+    Ok(())
+}
+
+// Store a digest only. Build options can contain private paths or credentials.
+fn build_environment() -> Result<String, String> {
+    let mut options = Inputs::new();
+    for (key, value) in env::vars_os() {
+        let name = key.to_string_lossy();
+        if matches!(
+            name.as_ref(),
+            "RUSTFLAGS"
+                | "CARGO_ENCODED_RUSTFLAGS"
+                | "RUSTUP_TOOLCHAIN"
+                | "RUSTC"
+                | "RUSTC_WRAPPER"
+                | "RUSTC_WORKSPACE_WRAPPER"
+                | "CARGO_BUILD_TARGET"
+        ) || name.starts_with("CARGO_PROFILE_")
+            || name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS")
+        {
+            options.insert(name.into_owned(), value.to_string_lossy().into_owned());
+        }
+    }
+    fingerprint(&options)
+}
+
 fn gate_run(
     ws: &WorkspaceInfo,
     opts: &Options,
@@ -258,14 +300,9 @@ fn gate_run(
     if opts.allow_spec_edit || opts.in_diff.is_some() {
         return Err("Formal verification forbids scope or baseline overrides".into());
     }
-    if let Some(base) = &opts.baseline
-        && (base
-            .canonicalize()
-            .map_err(err)?
-            .starts_with(ws.root.canonicalize().map_err(err)?)
-            || hash(base)? != hash(&ws.root.join("reins.lock"))?)
-    {
-        return Err("Independent baseline missing, inside workspace or changed".into());
+    if let Some(base) = &opts.baseline {
+        check_baseline(&ws.root, base)?;
+        *report.slot("baseline_path")? = json!(std::path::absolute(base).map_err(err)?);
     }
     if let Some(tools) = report.field("tools").as_object() {
         let missing = tools
@@ -373,6 +410,9 @@ fn gate_run(
         }
     }
     deliver(ws, dir, report)?;
+    if let Some(base) = &opts.baseline {
+        check_baseline(&ws.root, base).map_err(|e| format!("未完成 {e}"))?;
+    }
     if inputs(&ws.root)? != *files {
         return Err("未完成 交付期间源码发生变化".into());
     }
@@ -566,6 +606,26 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
             if *data.field("tool_sha256") != hash(&env::current_exe().map_err(err)?)? {
                 return Err("验收工具已变化，请重验".into());
             }
+            if let Some(path) = data.field("baseline_path").as_str() {
+                check_baseline(&ws.root, Path::new(path))?;
+            }
+            if let Some(path) = &opts.baseline {
+                check_baseline(&ws.root, path)?;
+            }
+            if data.field("status") == "通过" {
+                let gates = data
+                    .field("plan")
+                    .as_array()
+                    .ok_or("验收计划缺失")?
+                    .iter()
+                    .map(|v| v.as_str().ok_or("验收计划无效"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if *data.field("build_env_sha256") != build_environment()?
+                    || *data.field("tools") != tools(&ws.root, &gates)?
+                {
+                    return Err("构建参数或工具版本已变化，请重验".into());
+                }
+            }
             if *data.field("input") != fingerprint(&inputs(&ws.root)?)? {
                 return Err("输入已变化，请重验".into());
             }
@@ -601,6 +661,7 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
         "tools": tools(&ws.root,&gates)?, "steps": [], "status": "未完成",
         "artifacts": {}, "cases": [], "baseline":opts.baseline.as_ref().map_or("project",|_|"external lock"),
         "isolated":false, "profile":"release", "features":"Cargo defaults",
+        "build_env_sha256":build_environment()?,
         "tool_sha256":hash(&env::current_exe().map_err(err)?)?,
         "proof_cache":"disabled; fresh run",
         "scope_notes": ["不覆盖外部依赖内部行为", "Kani 只证明各个 harness 定义的输入域",

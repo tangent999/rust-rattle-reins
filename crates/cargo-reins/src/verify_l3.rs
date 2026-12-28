@@ -48,6 +48,7 @@ struct VerusItemRecord {
     display_name: String,
     has_requires_clause: bool,
     has_spec_clause: bool,
+    clauses: String,
     in_spec_file: bool,
 }
 
@@ -180,6 +181,14 @@ impl VerusFileCollector<'_> {
                                         seen_params = true;
                                         scan = scan.saturating_add(1);
                                     }
+                                    // A match/quantifier block in an ensures clause is followed
+                                    // by a comma or by the actual function body.
+                                    TokenTree::Group(g) if seen_params && g.delimiter()==Delimiter::Brace &&
+                                        tokens.get(scan.saturating_add(1)).is_some_and(|t|
+                                            matches!(t,TokenTree::Punct(p) if p.as_char()==',') ||
+                                            matches!(t,TokenTree::Group(next) if next.delimiter()==Delimiter::Brace))=>{
+                                        scan=scan.saturating_add(1);
+                                    }
                                     TokenTree::Group(g) if g.delimiter() == Delimiter::Brace => {
                                         scan = scan.saturating_add(1);
                                         break;
@@ -227,6 +236,13 @@ impl VerusFileCollector<'_> {
                                     display_name,
                                     has_requires_clause,
                                     has_spec_clause,
+                                    clauses: tokens
+                                        .get(idx..scan.saturating_sub(1))
+                                        .unwrap_or_default()
+                                        .iter()
+                                        .cloned()
+                                        .collect::<proc_macro2::TokenStream>()
+                                        .to_string(),
                                     in_spec_file: self.in_spec_file,
                                 });
                             }
@@ -558,6 +574,27 @@ fn analyze_l3_member(
     Ok((all_items, all_unverified))
 }
 
+pub(crate) fn contracts(
+    ws: &WorkspaceInfo,
+    cfg: &ReinsConfig,
+) -> Result<Vec<crate::specification::Contract>, String> {
+    let mut out = Vec::new();
+    for member in cfg.crates_for_l3_verus(ws) {
+        let (items, _) = analyze_l3_member(&ws.root, cfg, member)?;
+        for item in items
+            .into_iter()
+            .filter(|r| r.is_pub && r.kind == VerusFnKind::Exec)
+        {
+            out.push(crate::specification::Contract::new(
+                item.lock_entry(),
+                &item.clauses,
+                "",
+            ));
+        }
+    }
+    Ok(out)
+}
+
 /// Collects a sorted, deterministic inventory of all Verus `spec fn`, `proof fn`,
 /// and verified `pub fn` items across L3 workspace members for `reins.lock` v3 (`[verus]`).
 pub(crate) fn collect_verus_items(
@@ -880,7 +917,7 @@ pub(crate) fn run_verus_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> R
             let count = crate::acceptance::proof_count("verus", &log).unwrap_or_default();
             if count == 0 {
                 return Err(format!(
-                    "未完成 {}: missing Verus proof evidence",
+                    "incomplete {}: missing Verus proof evidence",
                     member.name
                 ));
             }

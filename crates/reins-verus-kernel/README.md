@@ -2,7 +2,7 @@
 
 Safe Rust library for LZ-style encoding and decoding, sorted batch searches,
 indexed gather, sparse matrix operations and signed decimal output. Use
-`cargo add reins-verus-kernel@0.3.1` to add it to a project. The Cargo library
+`cargo add reins-verus-kernel@0.4.0` to add it to a project. The Cargo library
 runs without a local Verus installation.
 
 ```rust
@@ -28,5 +28,5 @@ The historical `zero_check` suffix does not guarantee zero runtime checks.
 The published package was verified in the source workspace against its Verus
 specifications, with trusted primitives from `reins-proved-ops`. Compiling
 a downstream crate does not verify that crate. For proof reproduction, see
-the [source workspace](https://github.com/tangent999/rust-rattle-reins/tree/v0.3.1)
-and [verification guide](https://github.com/tangent999/rust-rattle-reins/blob/v0.3.1/docs/local.zh-CN.md).
+the [source workspace](https://github.com/tangent999/rust-rattle-reins/tree/main)
+and [verification guide](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/local.md).

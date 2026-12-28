@@ -1,6 +1,6 @@
 # Local delivery with Reins
 
-Install with `cargo install cargo-reins --version 0.3.1 --locked`.
+Install with `cargo install cargo-reins --version 0.4.0 --locked`.
 Confirm `cargo reins --version` outside the Reins repository. Install the same
 version in WSL when using WSL gates. For an existing 0.2.x baseline, review
 the migration and preserve user files. Never rerun init to bypass a failure.
@@ -8,6 +8,14 @@ the migration and preserve user files. Never rerun init to bypass a failure.
 Read the project's AGENTS.md first. Run commands at the Cargo root. Use a local Git
 checkout. A remote and GitHub Actions are optional. Human approval owns the scope,
 test oracle, rules, trusted primitives and baseline.
+
+## Before modifying behavior
+
+Read [the review workflow](acceptance.md) ([中文](acceptance.zh-CN.md)). Use
+`cargo reins spec --proposal candidate.toml` to show the owner changes before
+touching an approved baseline. Inspect caller tests with `inspect --module PATH
+--caller PACKAGE`. Keep measurements and proof claims separate. Report any gaps.
+English summaries are the default. Add `--lang zh` on request.
 
 ## 1. New project
 Preview `cargo reins init --dry-run`. Show exactly what will be written before
@@ -52,7 +60,7 @@ The per-case timeout_seconds defaults to 30 for the direct process.
 
 ## 4. Optimize within a fixed budget
 For existing LZ or batch search workloads consider the optional
-`cargo add reins-verus-kernel@0.3.1` library. Preserve the wire format and
+`cargo add reins-verus-kernel@0.4.0` library. Preserve the wire format and
 duplicate-key semantics. Benchmark the sorted-vector constructor separately
 from repeated lookups. CLI installation alone does not optimize application code.
 

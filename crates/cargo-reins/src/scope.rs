@@ -64,42 +64,24 @@ pub(crate) fn select(ws: &mut WorkspaceInfo) -> Result<Vec<String>, String> {
 }
 
 pub(crate) fn init(ws: &mut WorkspaceInfo, opts: &Options) -> Result<(), String> {
-    if let Some(module) = &opts.module {
-        if !opts.dry_run || !opts.packages.is_empty() {
-            return Err(
-                "Use init --module PATH --dry-run to inspect, then select its owning package"
-                    .into(),
-            );
+    if opts.module.is_some() {
+        if !opts.dry_run {
+            return Err("Module previews require --dry-run. Use inspect for local checks.".into());
         }
-        let target = fs::canonicalize(module).map_err(|e| e.to_string())?;
-        let mut count = 0usize;
-        for m in &ws.members {
-            for dir in &m.src_dirs {
-                if target
-                    .starts_with(fs::canonicalize(ws.root.join(dir)).map_err(|e| e.to_string())?)
-                {
-                    println!(
-                        "{} → {} (package boundary, not module-level verification)",
-                        module.display(),
-                        m.name
-                    );
-                    count = count.saturating_add(1);
-                }
-            }
-        }
-        if count == 0 {
-            return Err("No owning package found under governed source roots".into());
-        }
-        return Ok(());
+        return crate::module_review::run(ws, opts);
     }
     if !opts.packages.is_empty() {
         if ws.root.join(".reins.toml").exists() {
             return Err("Project already initialized. Review scope manually in .reins.toml before changing a baseline.".into());
         }
-        println!("Outside scope: {:?}", filter(ws, &opts.packages)?);
+        println!(
+            "{} {:?}",
+            opts.tr("Outside scope", "范围外"),
+            filter(ws, &opts.packages)?
+        );
     }
     for m in &ws.members {
-        println!("Selected: {}", m.name);
+        println!("{} {}", opts.tr("Selected", "已选择"), m.name);
     }
     crate::run_init(ws, opts)?;
     if ws.is_workspace {
@@ -188,65 +170,5 @@ pub(crate) fn development(ws: &WorkspaceInfo, release: bool) -> Result<(), Strin
     if !docs.is_empty() {
         run("test", &docs, &["--doc"])?;
     }
-    Ok(())
-}
-
-pub(crate) fn inspect(ws: &WorkspaceInfo, opts: &Options) -> Result<(), String> {
-    let target = fs::canonicalize(opts.module.as_ref().ok_or("inspect --module PATH")?)
-        .map_err(|e| e.to_string())?;
-    let root = fs::canonicalize(&ws.root).map_err(|e| e.to_string())?;
-    let mut owners = Vec::new();
-    for m in &ws.members {
-        for dir in &m.src_dirs {
-            if target.starts_with(fs::canonicalize(root.join(dir)).map_err(|e| e.to_string())?) {
-                owners.push(m.name.clone());
-                break;
-            }
-        }
-    }
-    if owners.len() != 1 {
-        return Err("Select exactly one package source subtree".into());
-    }
-    let mut files = Vec::new();
-    if target.is_dir() {
-        crate::audit::collect_rs_files(&target, &mut files)?;
-    } else if target.extension().is_some_and(|ext| ext == "rs") {
-        files.push(target);
-    }
-    if files.is_empty() {
-        return Err("No Rust files selected".into());
-    }
-    let cfg = crate::ReinsConfig::load(ws)?;
-    let mut problems = Vec::new();
-    for path in files {
-        let rel =
-            crate::config::normalize_rel_path(&root, &path).ok_or("Path outside workspace")?;
-        println!("AST: {rel}");
-        let code = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        problems.extend(crate::audit::audit_rust_source_with_options(
-            &rel,
-            &code,
-            cfg.is_spec_rs_file(&rel),
-            cfg.l3.forbid_trusted_in_non_spec,
-            cfg.is_in_l3_member(ws, &rel),
-        )?);
-    }
-    if !problems.is_empty() {
-        return Err(problems.join("\n"));
-    }
-    let package = owners.first().ok_or("No owner")?;
-    run_cargo_step(
-        &format!("Owner tests: {package}"),
-        &ws.root,
-        &[
-            "test",
-            "--package",
-            package,
-            "--all-targets",
-            "--",
-            "--include-ignored",
-        ],
-    )?;
-    println!("仅对所选源码进行静态审计并运行所属包测试。未完成包级验收或数学证明。");
     Ok(())
 }

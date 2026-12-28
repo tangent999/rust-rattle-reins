@@ -4,18 +4,24 @@
 
 用一条命令验收 AI 编写的 Rust 代码。先从编译规则、源码审计和测试开始，需要更强保证时再给指定包增加覆盖率、变异测试、Kani 有界验证或 Verus 演绎证明。
 
-## 用 Cargo 安装 0.3.1
+## 0.4.0 验收规格和局部检查
+
+默认输出英文。加 `--lang zh` 查看中文摘要。用 `cargo reins spec --lang zh` 阅读规格，用 `cargo reins spec --proposal candidate.toml --lang zh` 比较候选文件。先运行 `cargo reins init --module src/export --dry-run --lang zh` 预览，再用 `cargo reins inspect --module src/export --test-filter exports --caller ui --lang zh` 检查目标和调用方。局部结果不能代替正式验收。
+
+[双语示例与升级说明](docs/acceptance.zh-CN.md) · [English](docs/acceptance.md)。JSON 第 2 版状态字段使用 `passed`、`failed`、`incomplete`、`diagnostic`。升级后重新验收。
+
+## 用 Cargo 安装 0.4.0
 
 准备本地 Git 仓库、Rust 1.88 或更高版本、Clippy 和 rustfmt。只用 L0 无需安装 Python、证明工具或配置 GitHub。请在自己的项目目录执行，Reins 源码仓库有指向开发版的 Cargo 别名。
 
 ```sh
-cargo install cargo-reins --version 0.3.1 --locked
+cargo install cargo-reins --version 0.4.0 --locked
 cargo reins --version
 ```
 
 ### 接入优化内核
 
-0.3.1 首次在 crates.io 发布 [reins-verus-kernel](crates/reins-verus-kernel/README.md)。使用新编码器或批量二分查询时，在业务包里运行 `cargo add reins-verus-kernel@0.3.1` 并调用库接口。单独安装 CLI 不会改写已有业务代码。运行内核无需本地安装 Verus。
+0.3.1 首次在 crates.io 发布 [reins-verus-kernel](crates/reins-verus-kernel/README.md)。使用新编码器或批量二分查询时，在业务包里运行 `cargo add reins-verus-kernel@0.4.0` 并调用库接口。单独安装 CLI 不会改写已有业务代码。运行内核无需本地安装 Verus。
 
 ### 首次接入
 

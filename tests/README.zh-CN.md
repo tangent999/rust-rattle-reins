@@ -1,0 +1,8 @@
+# 测试、回归和性能
+
+[English](README.md)
+
+- tests/local_acceptance.py 接收 cargo-reins 可执行文件路径，在临时项目中验证工作区、局部选择、英中输出、反例、报告和失败处理。
+- cargo reins regression 运行 Release 回归，包括编解码和接口行为。
+- cargo run --release --locked --bin throughput_bench 运行吞吐量和契约开销基准。保留原始输出，用 tests/compare_throughput.py 进行同机配对对比。
+- cargo reins metrics 包含治理规则回归及吞吐量测试。完整交付仍应运行 cargo reins verify。

@@ -7,7 +7,7 @@ kernel API. The former generic proved_unreachable function has been removed.
 
 ## Cargo installation
 
-Only in a governed L3 kernel, use `cargo add reins-proved-ops@0.3.1`.
+Only in a governed L3 kernel, use `cargo add reins-proved-ops@0.4.0`.
 Match the vstd and Verus versions to the kernel. Review any callers of
 the removed `proved_unreachable` before upgrading from 0.2.x.
 

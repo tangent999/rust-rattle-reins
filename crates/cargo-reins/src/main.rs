@@ -23,7 +23,9 @@ mod evidence;
 mod lock;
 mod manifest;
 mod metrics_l1;
+mod module_review;
 mod scope;
+mod specification;
 mod verify_l2;
 mod verify_l3;
 
@@ -69,15 +71,17 @@ struct Options {
     run_verus: bool,
     packages: Vec<String>,
     module: Option<PathBuf>,
+    proposal: Option<PathBuf>,
+    test_filter: Option<String>,
+    callers: Vec<String>,
+    zh: bool,
     json: bool,
     baseline: Option<PathBuf>,
     run_coverage: bool,
     run_mutants: bool,
 }
 
-fn parse_args() -> Result<Options, String> {
-    let mut raw_args: Vec<String> = env::args().skip(1).collect();
-
+fn parse_args(mut raw_args: Vec<String>, zh: bool) -> Result<Options, String> {
     // When invoked as `cargo reins <cmd>`, Cargo passes `"reins"` as argv[1].
     if raw_args.first().map(String::as_str) == Some("reins") {
         let _: String = raw_args.remove(0);
@@ -95,12 +99,14 @@ fn parse_args() -> Result<Options, String> {
     if first == "--help" || first == "-h" {
         return Ok(Options {
             command: String::from("help"),
+            zh,
             ..Options::default()
         });
     }
 
     let mut opts = Options {
         command: first,
+        zh,
         ..Options::default()
     };
 
@@ -134,7 +140,22 @@ fn parse_args() -> Result<Options, String> {
             "--package" | "-p" => opts
                 .packages
                 .push(iter.next().ok_or("missing package name")?),
-            "--module" => opts.module = Some(iter.next().ok_or("missing module path")?.into()),
+            "--module" if opts.module.is_none() => {
+                opts.module = Some(iter.next().ok_or("missing module path")?.into())
+            }
+            "--proposal" if opts.proposal.is_none() => {
+                opts.proposal = Some(iter.next().ok_or("missing proposal path")?.into())
+            }
+            "--test-filter" if opts.test_filter.is_none() => {
+                opts.test_filter = Some(
+                    iter.next()
+                        .filter(|s| !s.trim().is_empty() && !s.starts_with('-'))
+                        .ok_or("expected test name")?,
+                )
+            }
+            "--caller" => opts
+                .callers
+                .push(iter.next().ok_or("missing caller package")?),
             "--baseline" => {
                 opts.baseline = Some(iter.next().ok_or("missing independent baseline")?.into())
             }
@@ -170,7 +191,31 @@ fn parse_args() -> Result<Options, String> {
     Ok(opts)
 }
 
-fn print_help() {
+impl Options {
+    fn tr<'a>(&self, en: &'a str, zh: &'a str) -> &'a str {
+        if self.zh { zh } else { en }
+    }
+}
+fn print_help(opts: &Options) {
+    if opts.zh {
+        println!(
+            "cargo-reins {VERSION} · 本地 Rust 验收
+用法  cargo reins 命令 --lang zh [选项]
+  init       初始化。--dry-run 预览，-p 选择包，--module 路径 预览局部范围
+  spec       查看要求、反例和证据缺口。--proposal 文件 比较提案，不修改基线
+  inspect    --module 路径 [--test-filter 名称] [--caller 调用包] 局部检查
+  doctor     环境诊断        setup      工具安装预览
+  check      开发检查        audit      静态审计
+  verify     正式验收        report     查看最近报告
+  coverage   覆盖率          mutants    变异测试
+  kani       有界证明        verus      演绎证明
+  bench      测速            compare    对比测速结果
+  codegen    检查机器码      regression 回归测试
+  metrics    仓库基准        lock       人工批准后更新基线
+--json 输出机器可读数据。--baseline 路径 指定独立锁文件。--lang en 查看完整英文选项。"
+        );
+        return;
+    }
     println!(
         "\
 cargo-reins {VERSION} — Cross-platform AI governance & tiered assurance supervisor for Rust
@@ -187,7 +232,9 @@ COMMANDS:
     bench         Time programs on fixed stdin and exact stdout: PLAN.toml --out FILE
     compare       Compare compatible JSON benchmark reports
     codegen       Inspect one delivered binary: PATH SYMBOL [--require-no-direct-bounds]
-    inspect       Local AST audit and owner tests (--module PATH), never formal acceptance
+    spec          Show requirements and evidence gaps [--proposal FILE] [--json]
+    inspect       --module PATH [--test-filter NAME] [--caller PACKAGE] [--json]
+                  Local review only. Preview with init --module PATH --dry-run
     doctor        Show required tools, scope and native/WSL execution plan
     verify        Formal local acceptance: check + release + mandatory L1/L2/L3 tools
     report        Read latest attempt and last success, recheck inputs and artifact hashes
@@ -210,6 +257,7 @@ COMMANDS:
     help          Show this help message
 
 FLAGS:
+    --lang en|zh        English by default. Select zh for Chinese summaries
     --package NAME    Repeat on init to select workspace packages
     --module PATH     Preview a local module with init --dry-run
     --baseline PATH   Independently stored copy of the approved reins.lock (verify)
@@ -414,6 +462,59 @@ also_require_kani = false
         opts.dry_run,
         opts.force,
     )?;
+    for (name, content) in [
+        ("acceptance.md", include_str!("../templates/acceptance.md")),
+        (
+            "acceptance.zh-CN.md",
+            include_str!("../templates/acceptance.zh-CN.md"),
+        ),
+        (
+            "local-delivery.zh-CN.md",
+            include_str!("../templates/local-delivery.zh-CN.md"),
+        ),
+        (
+            "workflow.zh-CN.md",
+            include_str!("../templates/workflow.zh-CN.md"),
+        ),
+        (
+            "l0-l3-setup-and-zero-check.zh-CN.md",
+            include_str!("../templates/l0-l3-setup-and-zero-check.zh-CN.md"),
+        ),
+        (
+            "lint-cheatsheet.zh-CN.md",
+            include_str!("../templates/lint-cheatsheet.zh-CN.md"),
+        ),
+    ] {
+        write_template_file(
+            &ws.root,
+            &format!("skills/rust-rattle-reins/references/{name}"),
+            content,
+            opts.dry_run,
+            opts.force,
+        )?;
+    }
+    for (name, content) in [
+        (
+            "AGENTS.zh-CN.md",
+            include_str!("../templates/AGENTS.zh-CN.md"),
+        ),
+        (
+            "CLAUDE.zh-CN.md",
+            include_str!("../templates/CLAUDE.zh-CN.md"),
+        ),
+        (
+            "skills/rust-rattle-reins/SKILL.zh-CN.md",
+            include_str!("../templates/SKILL.zh-CN.md"),
+        ),
+    ] {
+        write_template_file(&ws.root, name, content, opts.dry_run, opts.force)?;
+    }
+    if opts.zh {
+        println!(
+            "下一步：核对已选范围和每个包的编译限制，按指南拟定验收规格。由人确认要求和基线后运行 cargo reins lock，提交基线，再运行 cargo reins verify --lang zh。"
+        );
+        return Ok(());
+    }
     println!("\nNext steps:");
     if ws.is_workspace {
         println!(
@@ -496,7 +597,7 @@ fn resolve_base_ref<'a>(opts: &'a Options, cfg: &'a ReinsConfig) -> Option<&'a s
 fn run(opts: &Options) -> Result<(), String> {
     match opts.command.as_str() {
         "help" => {
-            print_help();
+            print_help(opts);
             return Ok(());
         }
         "version" => {
@@ -516,17 +617,26 @@ fn run(opts: &Options) -> Result<(), String> {
         ));
     }
 
+    if opts.proposal.is_some() && opts.command != "spec" {
+        return Err("--proposal is only valid for spec".into());
+    }
+    if (opts.test_filter.is_some() || !opts.callers.is_empty()) && opts.command != "inspect" {
+        return Err("--test-filter and --caller require inspect".into());
+    }
     let mut ws = discover_workspace()?;
     if opts.command == "init" {
         return scope::init(&mut ws, opts);
     }
     if opts.command == "inspect" {
-        return scope::inspect(&ws, opts);
+        return module_review::run(&ws, opts);
     }
     if !opts.packages.is_empty() || opts.module.is_some() {
         return Err("Scope changes are only accepted at init".into());
     }
     let excluded = scope::select(&mut ws)?;
+    if opts.command == "spec" {
+        return specification::review(&ws, opts);
+    }
     if matches!(opts.command.as_str(), "doctor" | "verify" | "report") {
         return acceptance::run(&ws, &excluded, opts);
     }
@@ -555,6 +665,7 @@ fn run(opts: &Options) -> Result<(), String> {
             let lock_opt = run_tamper_check(&ws.root, &cfg, base, opts.allow_spec_edit)?;
             run_l2_contract_coverage_audit(&ws, &cfg)?;
             run_l3_verus_coverage_audit(&ws, &cfg)?;
+            specification::check(&ws, &cfg)?;
             if !opts.allow_spec_edit
                 && let Some(ref lock_data) = lock_opt
             {
@@ -602,6 +713,7 @@ fn run(opts: &Options) -> Result<(), String> {
             run_l2_contract_coverage_audit(&ws, &cfg)?;
             run_l3_verus_coverage_audit(&ws, &cfg)?;
 
+            specification::check(&ws, &cfg)?;
             scope::development(&ws, false)?;
             // Gate 6c: Verify no locked tests, Kani harnesses, or Verus L3 items disappeared (E2 / P2-C / P3-C).
             if !opts.allow_spec_edit
@@ -628,7 +740,13 @@ fn run(opts: &Options) -> Result<(), String> {
                 run_verus_verification(&ws, &cfg)?;
             }
 
-            println!("\n开发检查通过，尚未正式验收 / DEVELOPMENT CHECKS ONLY.");
+            println!(
+                "{}",
+                opts.tr(
+                    "Development checks passed. No formal acceptance.",
+                    "开发检查通过，尚未正式验收。"
+                )
+            );
             Ok(())
         }
         "metrics" => {
@@ -688,8 +806,29 @@ fn run(opts: &Options) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1).peekable();
-    if args.peek().is_some_and(|a| a == "reins") {
+    let mut raw: Vec<_> = env::args().skip(1).collect();
+    let mut zh = false;
+    if let Some(i) = raw
+        .iter()
+        .position(|s| s == "--lang" || s.starts_with("--lang="))
+    {
+        let lang = raw.remove(i);
+        let value = if lang == "--lang" && i < raw.len() {
+            raw.remove(i)
+        } else {
+            lang.trim_start_matches("--lang=").to_owned()
+        };
+        match value.as_str() {
+            "zh" | "zh-CN" => zh = true,
+            "en" => {}
+            _ => {
+                eprintln!("Expected --lang en or --lang zh");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let mut args = raw.iter().peekable();
+    if args.peek().is_some_and(|a| *a == "reins") {
         args.next();
     }
     if args
@@ -709,7 +848,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    let opts = match parse_args() {
+    let opts = match parse_args(raw, zh) {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("error: {msg}");
@@ -718,8 +857,8 @@ fn main() -> ExitCode {
     };
 
     if let Err(msg) = run(&opts) {
-        eprintln!("\n[reins FAILED]\n{msg}");
-        return if msg.starts_with("未完成") {
+        eprintln!("\n[reins {}]\n{msg}", opts.tr("FAILED", "失败"));
+        return if msg.starts_with("incomplete") {
             ExitCode::from(2)
         } else {
             ExitCode::FAILURE

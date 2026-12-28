@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.4.0
+
+- Review named requirements and proposed changes with `spec`. Relate Release observations and real package verification to each requirement. Detect missed counterexamples and track proof inputs on new baselines.
+- Preview local source selection and candidate callers. Run filtered and caller tests without changing scope.
+- Default CLI summaries to English, opt into Chinese with `--lang zh`. JSON schema 2 uses English status codes. Existing cases remain supported. Reverify after upgrading.
+- [Behavior and migration guide](docs/acceptance.md) · [中文说明](docs/acceptance.zh-CN.md).
+
 ## 0.3.1
 
 - The optional `reins-verus-kernel` library is available on crates.io for the first time.

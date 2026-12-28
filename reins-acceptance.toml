@@ -1,14 +1,15 @@
 # Exercise the actual Release artifact after it is copied for delivery.
 [[case]]
 id = "decimal-boundaries"
-requirement = "输出有符号十进制整数，保留负号，零无前导位，支持两个极值"
+max_ms = 30000
+requirement = "Signed decimal output, no leading zeroes, both limits and zero"
 bin = "decimal_export"
 args = ["-9223372036854775808", "-123", "0", "1", "9223372036854775807"]
 stdout = "-9223372036854775808\n-123\n0\n1\n9223372036854775807\n"
 
 [[case]]
 id = "decimal-invalid"
-requirement = "非法文本必须失败，不得输出已解析的前缀"
+requirement = "Reject invalid input without writing the valid prefix"
 bin = "decimal_export"
 args = ["12", "oops"]
 exit = 1
@@ -16,7 +17,7 @@ stdout = ""
 
 [[case]]
 id = "decimal-file"
-requirement = "将零、负数和有符号 64 位整数的两个极值逐行写入文件"
+requirement = "Write decimal records, one per line"
 bin = "decimal_export"
 args = ["--output", "output.txt", "0", "-42", "-9223372036854775808", "9223372036854775807"]
 stdout = ""
@@ -24,10 +25,100 @@ file_after = "0\n-42\n-9223372036854775808\n9223372036854775807\n"
 
 [[case]]
 id = "decimal-preserve"
-requirement = "输入含非法整数时，已有文件内容必须逐字节保持不变"
+requirement = "An invalid value must leave the existing output unchanged"
 bin = "decimal_export"
 args = ["--output", "output.txt", "42", "invalid"]
 stdout = ""
 exit = 1
 file_before = "保留旧文件\r\n"
 file_after = "保留旧文件\r\n"
+
+# Behavior and evidence are linked separately from the executable examples.
+[[requirement]]
+id = "DEC-01"
+title = "Export signed decimal records"
+inputs = "i64, including zero, negatives and both limits"
+errors = "Invalid text must fail without emitting a prefix"
+tolerance = "Byte exact, one LF per record"
+resources = "No memory claim"
+performance = "30 s smoke limit on the boundary case, not a throughput benchmark"
+cases = ["decimal-boundaries", "decimal-invalid", "decimal-file"]
+oracle = "Reviewed decimal byte strings in the three cases"
+[requirement.zh]
+title = "导出带符号的十进制整数"
+inputs = "64 位有符号整数，包括零、负数和两个极值"
+errors = "非法文本必须报错，不得先输出合法前缀"
+tolerance = "逐字节一致，每行末尾一个 LF"
+resources = "不声明内存上限"
+performance = "极值样例限时 30 秒，不代表吞吐量"
+
+[[requirement]]
+id = "DEC-02"
+title = "Preserve existing output on invalid input"
+inputs = "One valid value followed by invalid text"
+errors = "Exit 1 without modifying the old file"
+tolerance = "Byte exact, including CRLF"
+resources = "One existing output file"
+performance = "No speed claim"
+cases = ["decimal-preserve"]
+[requirement.zh]
+title = "输入无效时保留原文件"
+inputs = "一个合法整数后跟非法文本"
+errors = "退出码为 1，已有文件内容保持不变"
+tolerance = "逐字节一致，保留 CRLF"
+resources = "一个已有文件"
+performance = "无速度承诺"
+
+[[requirement]]
+id = "LZ-01"
+title = "Bound encoded length on the Kani sample domain"
+inputs = "Empty or exactly two arbitrary bytes"
+errors = "No decoding claim"
+tolerance = "Empty iff input is empty, size at most twice input length"
+resources = "No allocation guarantee"
+performance = "Not measured"
+proof = "reins-demo::proof_for_contract::encode_fast::verify_encode_fast_contract"
+proof_scope = "Lengths 0 and 2, unwind 4. Does not prove general round trips."
+[requirement.zh]
+title = "检查 Kani 输入域内的编码长度"
+inputs = "空输入或任意两个字节"
+errors = "不涉及解码错误"
+tolerance = "输入输出空性相同，输出长度不超过输入的两倍"
+resources = "不保证分配次数"
+performance = "未测量"
+proof_scope = "只覆盖长度 0 和 2，循环展开 4 次。不能推出一般往返正确性。"
+
+[[requirement]]
+id = "LZ-02"
+title = "Decode the verified encoder result back to the input"
+inputs = "Byte slices in the Verus model"
+errors = "Decoding the encoder output must succeed"
+tolerance = "Exact bytes after decoding, no claim of unique compressed bytes"
+resources = "Allocator failures outside scope"
+performance = "Not measured"
+proof = "reins-verus-kernel::exec::encode_verified"
+proof_scope = "Postcondition against decode_spec, assuming trusted primitives and model."
+oracle = "decode_spec"
+[requirement.zh]
+title = "验证编码结果可按规格解回原始输入"
+inputs = "Verus 模型内的字节切片"
+errors = "对编码器的输出解码必须成功"
+tolerance = "解码后逐字节一致，不要求压缩表示唯一"
+resources = "分配失败不在范围内"
+performance = "未测量"
+proof_scope = "依赖可信原语与模型，结论针对 decode_spec。"
+
+[[counterexample]]
+id = "lost-minus"
+case = "decimal-boundaries"
+stdout = "-9223372036854775808\n123\n0\n1\n9223372036854775807\n"
+
+[[counterexample]]
+id = "wrong-minimum"
+case = "decimal-boundaries"
+stdout = "-9223372036854775807\n-123\n0\n1\n9223372036854775807\n"
+
+[[counterexample]]
+id = "leading-zero"
+case = "decimal-boundaries"
+stdout = "-9223372036854775808\n-123\n00\n1\n9223372036854775807\n"

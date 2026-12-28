@@ -1,6 +1,6 @@
 # rust-rattle-reins
 
-[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Core features](#core-features) · [Benchmarks](#benchmarks) · [Documentation](docs/README.md) · [crates.io](https://crates.io/crates/cargo-reins)
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Agent prompts](#agent-prompts) · [Core features](#core-features) · [Benchmarks](#benchmarks) · [Documentation](docs/README.md) · [crates.io](https://crates.io/crates/cargo-reins)
 
 **Reins is a Cargo subcommand for verifying and optimizing AI-generated Rust.**
 
@@ -20,12 +20,33 @@ Reins rejected **36 of 36 predefined violations** on both Windows and WSL2. In a
 
 You'll need Git, Rust 1.88 or later, Clippy and rustfmt. The default level, L0, runs locally without CI, Python, Kani or Verus.
 
+### Agent prompts
+
+Install the CLI once. To ask a coding agent to speed up just the exporter, run the following commands from a terminal.
+
+```sh
+cargo install cargo-reins --locked
+cargo reins prompt optimize --module src/export
+```
+
+Copy the English Markdown into your agent and add a concrete requirement. For example, “Export my 50 MB sample at least 10% faster. Keep the output byte-for-byte identical and leave the original file untouched on failure.”
+
+| What you want the agent to do | Prompt command |
+|---|---|
+| Find and optimize bottlenecks across a project | `cargo reins prompt optimize` |
+| Limit edits to one source file or directory | `cargo reins prompt optimize --module src/export` |
+| Compare implementations of a known hot path | `cargo reins prompt performance` |
+| Verify the existing project without editing it | `cargo reins prompt verify` |
+| Build a new Rust project from your requirements | `cargo reins prompt develop` |
+| Review AI changes and report findings | `cargo reins prompt review` |
+
+Run `cargo reins prompt` to list the six templates. They work offline, even before `init`. **`cargo reins prompt verify` prints instructions. `cargo reins verify` runs the checks.** Generating text never edits the project or starts an agent. [See the templates](crates/cargo-reins/prompts/) or [set performance targets](docs/performance.md).
+
 ### Verify a new Cargo project
 
 Run this outside the Reins checkout. The example uses the program Cargo creates for you. For an existing project, follow the [adoption guide](docs/local.md).
 
 ```sh
-cargo install cargo-reins --locked
 cargo new --bin --vcs git hello-reins
 cd hello-reins
 cargo reins init --dry-run

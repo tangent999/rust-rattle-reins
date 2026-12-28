@@ -1,0 +1,106 @@
+# Local delivery with Reins
+
+Install with `cargo install cargo-reins --version 0.3.0 --locked`.
+Confirm `cargo reins --version` outside the Reins repository. Install the same
+version in WSL when using WSL gates. For an existing 0.2.x baseline, review
+the migration and preserve user files. Never rerun init to bypass a failure.
+
+Read the project's AGENTS.md first. Run commands at the Cargo root. Use a local Git
+checkout. A remote and GitHub Actions are optional. Human approval owns the scope,
+test oracle, rules, trusted primitives and baseline.
+
+## 1. New project
+Preview `cargo reins init --dry-run`. Show exactly what will be written before
+initializing. Keep existing user instructions. Start with L0. Add L1 for observable
+output, L2 for finite input domains and L3 for small general-purpose kernels.
+Ask the owner to confirm the expected behavior, then create or refresh the lock
+only with explicit permission. Commit approved protected files before check.
+
+## 2. Existing workspace
+Preview `cargo reins init -p exporter -p geometry --dry-run`. Multiple -p flags
+select exactly these packages. If already initialized, propose a reviewable
+[scope] change. Preserve root policy and caller tests. Use
+`cargo reins inspect --module src/export` for a local AST review plus owner
+tests. This exploratory result cannot certify a package. Keep integration
+tests that call through the original application entry point.
+
+## 3. Specify behavior before optimizing
+Use one stable ID per requirement. Record examples and counterexamples, invalid
+inputs, output tolerance and memory/latency limits. Document Kani input sizes,
+unwind limits and every trusted assumption. A length bound is insufficient for
+decimal conversion. Check signs, zero, extremes and malformed input. Link every
+claim to a test, proof or measurement. A static clause check never proves intent.
+
+Optional locked file `reins-acceptance.toml` for a CLI that accepts arguments:
+
+```toml
+[[case]]
+id = "negative"
+requirement = "Preserve the minus sign and print exactly one newline"
+bin = "exporter"
+args = ["-7"]
+stdout = "-7\n"
+exit = 0
+```
+
+Use a separate case for each error. Set stderr only when byte-exact stderr
+is required. Each case runs in a new directory using the copied Release binary.
+For a file-writing CLI, pass a relative output argument of output.txt. Specify
+file_after for exact UTF-8 bytes and optionally file_before to seed the file.
+Use equal before and after values for invalid input that must preserve it.
+The per-case timeout_seconds defaults to 30 for the direct process.
+
+## 4. Optimize within a fixed budget
+Measure first. Try algorithms, layout, buffering, branching, then approved
+proof-backed kernels. Avoid a new dependency unless it pays for itself. Use
+`cargo reins bench PLAN.toml --out RUN.json` (Python 3.11+). Supply programs
+you trust. They run with your permissions. Paths are relative to the plan.
+
+```toml
+build = "cargo +1.100.1 build --release --locked"
+input = "input.txt"
+expected = "expected.txt"
+rounds = 11
+warmup = 2
+seconds = 60
+max_candidates = 5
+min_gain_pct = 5
+strategies = ["buffer"]
+# max_rss_growth_pct = 10  # requires GNU /usr/bin/time on Linux
+[[candidate]]
+name = "original"
+program = "./before"
+[[candidate]]
+name = "reuse"
+program = "./after"
+strategy = "buffer"
+```
+
+The first program is the baseline. Feed the same input on stdin. Compare stdout
+exactly and record every timing. This includes startup and I/O. Enforce thread
+and architecture restrictions in the build and review, since a strategy label
+does not constrain the program. Use separate plans for held-out examples.
+Use `cargo reins compare RUN.json` to read the decision. Never auto-merge a winner.
+
+Inspect a uniquely identifiable function via `cargo reins codegen BINARY SYMBOL`.
+A stripped or ambiguous function, or an unresolved call, may return unknown.
+Use `[[hotspot]]` with bin and symbol in the acceptance file to require absence
+of direct bounds-failure references for that symbol. Never claim "zero checks"
+based on symbol search. Measure the final binary.
+
+## 5. Diagnose
+Start with `cargo reins doctor --json`. For installation plans use
+`cargo reins setup --level L2` in Linux/WSL. Only add --apply with permission.
+Kani needs cargo kani setup. Verus needs a compatible release and vstd.
+Use separate target directories for incompatible platforms. Keep the version
+report on upgrades. Fix the cause of a failed gate, never lower the required tier.
+
+## 6. Verify and deliver
+Iterate with `cargo reins check`. Finish with `cargo reins verify --json`.
+Re-read `cargo reins report` on unchanged inputs. Return status, scope,
+evidence directory, actual proof counts and domains, exclusions, performance
+losses, known gaps and artifact paths. A missing mandatory tool is incomplete.
+Do not use an old successful delivery as evidence for the latest attempt.
+For an independent check use a trusted installed cargo-reins executable by
+absolute path and pass --baseline with a reviewed copy of reins.lock outside
+the project. A separate path on the same account is not a permission boundary.

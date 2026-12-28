@@ -7,9 +7,8 @@
 //!   `clippy.toml`, `.reins.toml`, `AGENTS.md`, `CLAUDE.md`, and Agent Skills.
 //! - `cargo reins lock` — Generates/updates `reins.lock` (SHA-256 hashes of all
 //!   protected files + baseline test inventory + baseline Kani harness inventory).
-//! - `cargo reins verify [--base <ref>] [--ci] [--allow-spec-edit] [--coverage] [--mutants] [--miri] [--kani]` —
-//!   Runs the full 6-gate L0 pipeline + L2 static contract/harness coverage audit,
-//!   plus optional L1/L2 dynamic verifiers.
+//! - Cargo reins check runs development gates. Verify additionally runs
+//!   release checks, configured proofs, coverage, mutants and delivery cases.
 //! - `cargo reins audit [--base <ref>] [--ci] [--allow-spec-edit]` — Runs gates 1–3 + L2 static audit.
 //! - `cargo reins coverage` — Runs L1 source line/region coverage gate (`cargo-llvm-cov`).
 //! - `cargo reins mutants [--in-diff <file>]` — Runs L1 mutation testing gate (`cargo-mutants`).
@@ -17,11 +16,14 @@
 //! - `cargo reins metrics` / `cargo reins regression` — Runs repository benchmarks
 //!   or release regression suites when present.
 
+mod acceptance;
 mod audit;
 mod config;
+mod evidence;
 mod lock;
 mod manifest;
 mod metrics_l1;
+mod scope;
 mod verify_l2;
 mod verify_l3;
 
@@ -65,6 +67,10 @@ struct Options {
     run_miri: bool,
     run_kani: bool,
     run_verus: bool,
+    packages: Vec<String>,
+    module: Option<PathBuf>,
+    json: bool,
+    baseline: Option<PathBuf>,
     run_coverage: bool,
     run_mutants: bool,
 }
@@ -125,6 +131,14 @@ fn parse_args() -> Result<Options, String> {
             "--miri" => opts.run_miri = true,
             "--kani" => opts.run_kani = true,
             "--verus" => opts.run_verus = true,
+            "--package" | "-p" => opts
+                .packages
+                .push(iter.next().ok_or("missing package name")?),
+            "--module" => opts.module = Some(iter.next().ok_or("missing module path")?.into()),
+            "--baseline" => {
+                opts.baseline = Some(iter.next().ok_or("missing independent baseline")?.into())
+            }
+            "--json" => opts.json = true,
             "--coverage" => opts.run_coverage = true,
             "--mutants" => opts.run_mutants = true,
             "--version" | "-V" => {
@@ -169,7 +183,15 @@ COMMANDS:
                     - Appends `forbid` lints to Cargo.toml
                     - Generates clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and Agent Skills
     lock          Generate/update `{LOCK_FILE_NAME}` (protected-file hashes, test, Kani & Verus inventories)
-    verify        Run the full L0/L2/L3 supervision pipeline (default):
+    setup         Preview a pinned toolchain (--level L0..L3, --apply to install)
+    bench         Time programs on fixed stdin and exact stdout: PLAN.toml --out FILE
+    compare       Compare compatible JSON benchmark reports
+    codegen       Inspect one delivered binary: PATH SYMBOL [--require-no-direct-bounds]
+    inspect       Local AST audit and owner tests (--module PATH), never formal acceptance
+    doctor        Show required tools, scope and native/WSL execution plan
+    verify        Formal local acceptance: check + release + mandatory L1/L2/L3 tools
+    report        Read latest attempt and last success, recheck inputs and artifact hashes
+    check         Development checks only (no proof or delivery claim):
                     1) AST anti-cheating source audit (`syn`, incl. L2 Kani & L3 Verus guards)
                     2) Manifest lint-inheritance, L3 Verus metadata & `.cargo/config` guard
                     3) Protected-file lock (`{LOCK_FILE_NAME}`) & Git tamper check
@@ -188,6 +210,10 @@ COMMANDS:
     help          Show this help message
 
 FLAGS:
+    --package NAME    Repeat on init to select workspace packages
+    --module PATH     Preview a local module with init --dry-run
+    --baseline PATH   Independently stored copy of the approved reins.lock (verify)
+    --json            Machine-readable doctor, verify or report
     --base <REF>        Also fail if any protected file (or `{LOCK_FILE_NAME}`) changed vs `<REF>...HEAD`
     --ci                CI trust-anchor mode (forbids `--allow-spec-edit`)
     --allow-spec-edit   Local human override permitting edits to protected files (rejected in `--ci`)
@@ -334,7 +360,7 @@ also_require_kani = false
     write_template_file(
         &ws.root,
         ".reins.toml",
-        reins_toml,
+        &format!("{}{reins_toml}", scope::header(&opts.packages)?),
         opts.dry_run,
         opts.force,
     )?;
@@ -381,6 +407,13 @@ also_require_kani = false
         opts.force,
     )?;
 
+    write_template_file(
+        &ws.root,
+        "skills/rust-rattle-reins/references/local-delivery.md",
+        include_str!("../templates/local-delivery.md"),
+        opts.dry_run,
+        opts.force,
+    )?;
     println!("\nNext steps:");
     if ws.is_workspace {
         println!(
@@ -390,7 +423,7 @@ also_require_kani = false
             "  2. Generate the protected-file, test & Kani harness lockfile:\n       cargo reins lock"
         );
         println!(
-            "  3. Commit the baseline & configure CI + CODEOWNERS:\n       git add -A && git commit -m \"chore: initialize rust-rattle-reins\""
+            "  3. Commit the approved baseline (remote CI optional):\n       git add -A && git commit -m \"chore: initialize rust-rattle-reins\""
         );
         println!("  4. Run the governance pipeline:\n       cargo reins verify");
     } else {
@@ -398,7 +431,7 @@ also_require_kani = false
             "  1. Generate the protected-file, test & Kani harness lockfile:\n       cargo reins lock"
         );
         println!(
-            "  2. Commit the baseline & configure CI + CODEOWNERS:\n       git add -A && git commit -m \"chore: initialize rust-rattle-reins\""
+            "  2. Commit the approved baseline (remote CI optional):\n       git add -A && git commit -m \"chore: initialize rust-rattle-reins\""
         );
         println!("  3. Run the governance pipeline:\n       cargo reins verify");
     }
@@ -473,6 +506,9 @@ fn run(opts: &Options) -> Result<(), String> {
         _ => {}
     }
 
+    if opts.command == "verify" && (opts.allow_spec_edit || opts.in_diff.is_some()) {
+        return Err("verify cannot override the acceptance baseline or scope".into());
+    }
     if opts.ci_mode && opts.allow_spec_edit {
         return Err(String::from(
             "`--allow-spec-edit` is forbidden in `--ci` mode. \
@@ -480,10 +516,22 @@ fn run(opts: &Options) -> Result<(), String> {
         ));
     }
 
-    let ws = discover_workspace()?;
+    let mut ws = discover_workspace()?;
+    if opts.command == "init" {
+        return scope::init(&mut ws, opts);
+    }
+    if opts.command == "inspect" {
+        return scope::inspect(&ws, opts);
+    }
+    if !opts.packages.is_empty() || opts.module.is_some() {
+        return Err("Scope changes are only accepted at init".into());
+    }
+    let excluded = scope::select(&mut ws)?;
+    if matches!(opts.command.as_str(), "doctor" | "verify" | "report") {
+        return acceptance::run(&ws, &excluded, opts);
+    }
 
     match opts.command.as_str() {
-        "init" => run_init(&ws, opts),
         "lock" => {
             let cfg = ReinsConfig::load(&ws)?;
             let data = write_lockfile(&ws, &cfg)?;
@@ -544,7 +592,8 @@ fn run(opts: &Options) -> Result<(), String> {
             println!("\nL3 VERUS DEDUCTIVE VERIFICATION PASSED.");
             Ok(())
         }
-        "verify" => {
+        "release-check" => scope::development(&ws, true),
+        "check" => {
             let cfg = ReinsConfig::load(&ws)?;
             let base = resolve_base_ref(opts, &cfg);
             run_source_audit(&ws, &cfg)?;
@@ -553,75 +602,7 @@ fn run(opts: &Options) -> Result<(), String> {
             run_l2_contract_coverage_audit(&ws, &cfg)?;
             run_l3_verus_coverage_audit(&ws, &cfg)?;
 
-            run_cargo_step(
-                "[reins 4/6] Checking code formatting (`cargo fmt --all -- --check`)...",
-                &ws.root,
-                &["fmt", "--all", "--", "--check"],
-            )?;
-
-            let clippy_args: &[&str] = if ws.is_workspace {
-                &[
-                    "clippy",
-                    "--workspace",
-                    "--all-targets",
-                    "--",
-                    "-D",
-                    "warnings",
-                ]
-            } else {
-                &["clippy", "--all-targets", "--", "-D", "warnings"]
-            };
-            run_cargo_step(
-                &format!(
-                    "[reins 5/6] Running strict compile-time gate (`cargo {}`)...",
-                    clippy_args.join(" ")
-                ),
-                &ws.root,
-                clippy_args,
-            )?;
-
-            // Gate 6a: Run ALL unit & integration tests INCLUDING `#[ignore]` tests (E2).
-            let mut test_args: Vec<String> = if ws.is_workspace {
-                let mut v = vec![String::from("test"), String::from("--workspace")];
-                for member in &ws.members {
-                    if member.is_untested_proc_macro {
-                        v.push(String::from("--exclude"));
-                        v.push(member.name.clone());
-                    }
-                }
-                v.extend([
-                    String::from("--all-targets"),
-                    String::from("--"),
-                    String::from("--include-ignored"),
-                ]);
-                v
-            } else {
-                vec![
-                    String::from("test"),
-                    String::from("--all-targets"),
-                    String::from("--"),
-                    String::from("--include-ignored"),
-                ]
-            };
-            let test_arg_refs: Vec<&str> = test_args.iter().map(String::as_str).collect();
-            run_cargo_step(
-                &format!(
-                    "[reins 6/6] Running tests including ignored (`cargo {}`) & verifying inventories...",
-                    test_arg_refs.join(" ")
-                ),
-                &ws.root,
-                &test_arg_refs,
-            )?;
-            test_args.clear();
-
-            // Gate 6b: Run doc-tests separately so `rust,ignore` doc snippets aren't mis-executed.
-            let doc_args: &[&str] = if ws.is_workspace {
-                &["test", "--workspace", "--doc"]
-            } else {
-                &["test", "--doc"]
-            };
-            run_cargo_step("  Running doc-tests...", &ws.root, doc_args)?;
-
+            scope::development(&ws, false)?;
             // Gate 6c: Verify no locked tests, Kani harnesses, or Verus L3 items disappeared (E2 / P2-C / P3-C).
             if !opts.allow_spec_edit
                 && let Some(ref lock_data) = lock_opt
@@ -647,7 +628,7 @@ fn run(opts: &Options) -> Result<(), String> {
                 run_verus_verification(&ws, &cfg)?;
             }
 
-            println!("\nALL REINS VERIFICATION GATES PASSED.");
+            println!("\n开发检查通过，尚未正式验收 / DEVELOPMENT CHECKS ONLY.");
             Ok(())
         }
         "metrics" => {
@@ -707,6 +688,27 @@ fn run(opts: &Options) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    let mut args = env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "reins") {
+        args.next();
+    }
+    if args
+        .peek()
+        .is_some_and(|a| matches!(a.as_str(), "setup" | "bench" | "compare" | "codegen"))
+    {
+        return match evidence::python().args(args).status() {
+            Ok(status) => ExitCode::from(
+                status
+                    .code()
+                    .and_then(|c| u8::try_from(c).ok())
+                    .unwrap_or(2),
+            ),
+            Err(e) => {
+                eprintln!("Python 3.11+ required for these optional tools: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let opts = match parse_args() {
         Ok(o) => o,
         Err(msg) => {
@@ -717,7 +719,11 @@ fn main() -> ExitCode {
 
     if let Err(msg) = run(&opts) {
         eprintln!("\n[reins FAILED]\n{msg}");
-        return ExitCode::FAILURE;
+        return if msg.starts_with("未完成") {
+            ExitCode::from(2)
+        } else {
+            ExitCode::FAILURE
+        };
     }
 
     ExitCode::SUCCESS

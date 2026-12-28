@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 env:
   # Clean compiler environment: neutralize any external RUSTFLAGS injection (E5).
@@ -11,6 +12,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      deep: ${{ steps.policy.outputs.deep }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: policy
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          deep=true
+          if [[ -n "$BASE_SHA" ]]; then
+            git diff --name-only -z "$BASE_SHA"...HEAD > "$RUNNER_TEMP/reins-paths"
+            deep=false
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                README*.md|docs/*.md) ;;
+                *) deep=true; break ;;
+              esac
+            done < "$RUNNER_TEMP/reins-paths"
+          fi
+          echo "deep=$deep" >> "$GITHUB_OUTPUT"
+
   verify:
     name: Verify (${{ matrix.os }})
     strategy:
@@ -28,7 +56,13 @@ jobs:
           components: clippy, rustfmt
 
       - name: Run cross-platform AI governance & static L2/L3 contract audit
-        run: cargo reins verify --ci
+        run: cargo reins check --ci
+
+      - name: Verify local CLI on disposable projects
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p cargo-reins
+          python3 tests/local_acceptance.py target/debug/cargo-reins
 
       - name: Summarize protected file changes vs base (for CODEOWNERS review)
         if: github.event_name == 'pull_request'
@@ -73,6 +107,8 @@ jobs:
           cargo test --workspace --exclude reins-contracts-macros --all-targets -- --include-ignored
 
   kani:
+    needs: scope
+    if: needs.scope.outputs.deep == 'true'
     name: Kani L2 Formal Proofs (Ubuntu)
     runs-on: ubuntu-latest
     steps:
@@ -82,12 +118,15 @@ jobs:
           components: clippy, rustfmt
       - name: Verify L0/L2 static anti-cheating & contract coverage
         run: cargo reins audit --ci
-      - name: Run Kani function-contract & Bolero formal proofs
-        uses: model-checking/kani-github-action@v1
-        with:
-          args: "-Z function-contracts -Z stubbing -Z unstable-options --output-format terse -j 4 --package reins-demo --tests --cbmc-args --object-bits 11"
+      - name: Verify every configured Kani package
+        run: |
+          cargo install --locked kani-verifier --version 0.69.0
+          cargo kani setup
+          cargo reins kani
 
   verus:
+    needs: scope
+    if: needs.scope.outputs.deep == 'true'
     name: Verus L3 Deductive Proofs (Ubuntu)
     runs-on: ubuntu-latest
     env:
@@ -127,6 +166,8 @@ jobs:
         run: cargo reins verus
 
   coverage:
+    needs: scope
+    if: needs.scope.outputs.deep == 'true'
     name: L1 Source Coverage Gate (Ubuntu)
     runs-on: ubuntu-latest
     steps:
@@ -141,7 +182,7 @@ jobs:
           cov_out=$(cargo reins coverage)
           printf '%s\n' "$cov_out"
           {
-            echo "## L1 Source Coverage Summary (`cargo-llvm-cov`)"
+            echo '## L1 Source Coverage Summary (cargo-llvm-cov)'
             echo ""
             echo '```'
             printf '%s\n' "$cov_out"
@@ -149,6 +190,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   mutants:
+    needs: scope
+    if: needs.scope.outputs.deep == 'true'
     name: L1 Mutation Testing Gate (Ubuntu)
     runs-on: ubuntu-latest
     steps:
@@ -159,6 +202,8 @@ jobs:
         run: cargo reins mutants
 
   miri:
+    needs: scope
+    if: needs.scope.outputs.deep == 'true'
     name: Miri UB Verification (Ubuntu)
     runs-on: ubuntu-latest
     steps:
@@ -177,6 +222,8 @@ jobs:
           cargo +nightly miri test --package reins-verus-kernel --test spec_verus_equivalence verus_zero_check_perf_kernels_match_checked_and_validate_boundaries
 
   metrics:
+    needs: scope
+    if: needs.scope.outputs.deep == 'true'
     name: Benchmarks & Red-Team Suite (Ubuntu)
     runs-on: ubuntu-latest
     steps:

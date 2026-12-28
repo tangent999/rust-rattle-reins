@@ -1,0 +1,33 @@
+# Exercise the actual Release artifact after it is copied for delivery.
+[[case]]
+id = "decimal-boundaries"
+requirement = "输出有符号十进制整数，保留负号，零无前导位，支持两个极值"
+bin = "decimal_export"
+args = ["-9223372036854775808", "-123", "0", "1", "9223372036854775807"]
+stdout = "-9223372036854775808\n-123\n0\n1\n9223372036854775807\n"
+
+[[case]]
+id = "decimal-invalid"
+requirement = "非法文本必须失败，不得输出已解析的前缀"
+bin = "decimal_export"
+args = ["12", "oops"]
+exit = 1
+stdout = ""
+
+[[case]]
+id = "decimal-file"
+requirement = "将零、负数和有符号 64 位整数的两个极值逐行写入文件"
+bin = "decimal_export"
+args = ["--output", "output.txt", "0", "-42", "-9223372036854775808", "9223372036854775807"]
+stdout = ""
+file_after = "0\n-42\n-9223372036854775808\n9223372036854775807\n"
+
+[[case]]
+id = "decimal-preserve"
+requirement = "输入含非法整数时，已有文件内容必须逐字节保持不变"
+bin = "decimal_export"
+args = ["--output", "output.txt", "42", "invalid"]
+stdout = ""
+exit = 1
+file_before = "保留旧文件\r\n"
+file_after = "保留旧文件\r\n"

@@ -116,16 +116,8 @@ pub(crate) fn collect_test_inventory(ws: &WorkspaceInfo) -> Result<Vec<String>, 
     // Skip proc-macro-only crates with `[lib] test = false` so `windows-gnu`
     // does not attempt to link a proc-macro lib-test binary via `dlltool.exe`.
     let mut build_cmd = cargo_command(&ws.root);
-    if ws.is_workspace {
-        build_cmd.args(["test", "--workspace", "--all-targets", "--no-run"]);
-        for member in &ws.members {
-            if member.is_untested_proc_macro {
-                build_cmd.args(["--exclude", &member.name]);
-            }
-        }
-    } else {
-        build_cmd.args(["test", "--all-targets", "--no-run"]);
-    }
+    build_cmd.args(["test", "--all-targets", "--no-run"]);
+    build_cmd.args(crate::scope::package_args(ws, true)?);
     let build_out = build_cmd
         .output()
         .map_err(|err| format!("Failed to compile tests for inventory: {err}"))?;
@@ -182,8 +174,9 @@ pub(crate) fn collect_test_inventory(ws: &WorkspaceInfo) -> Result<Vec<String>, 
 /// baseline test inventory + baseline Kani proof harness inventory + baseline
 /// Verus L3 spec/exec/proof item inventory).
 pub(crate) fn write_lockfile(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<LockData, String> {
-    let files = collect_protected_files(&ws.root, cfg)?;
     let tests = collect_test_inventory(ws)?;
+    // Include the Cargo.lock produced by the first build.
+    let files = collect_protected_files(&ws.root, cfg)?;
     let kani_harnesses = collect_kani_harnesses(ws)?;
     let verus_items = collect_verus_items(ws, cfg)?;
 

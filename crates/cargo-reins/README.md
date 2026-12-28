@@ -1,61 +1,68 @@
-# `cargo-reins`
+# cargo-reins
 
-**Cross-platform AI governance & tiered assurance supervisor for Rust (`cargo reins init` / `lock` / `verify` / `audit` / `coverage` / `mutants` / `kani` / `verus`).**
+Local tiered verification for Rust projects, including AI-generated code.
 
-Part of [`rust-rattle-reins`](https://github.com/tangent999/rust-rattle-reins), inspired by Anthropic's [Rattle](https://github.com/anthropics/rattle) (Apache-2.0).
+## Install 0.3.0 with Cargo
 
-## Install
+Use Rust 1.88 or newer, rustfmt, Clippy and a local Git repository.
+L0 works without Python, proof tools or a GitHub remote. Run these commands
+in your own project. The Reins repository defines a Cargo alias that selects
+its development build.
 
 ```sh
-# From crates.io (once published)
-cargo install cargo-reins
-
-# Or directly from GitHub right now
-cargo install --git https://github.com/tangent999/rust-rattle-reins cargo-reins
+cargo install cargo-reins --version 0.3.0 --locked
+cargo reins --version
 ```
 
-## Quick Start in Any Existing Rust Project
+### First use
+
+Save any existing work. Preview changes before applying them at the Cargo
+root. To select packages, add `-p exporter -p geometry` to both init
+commands, substituting your actual package names.
 
 ```sh
-cd your-rust-project
-
-# 1. Inject `forbid` lints, `clippy.toml`, `.reins.toml`, `AGENTS.md`, `CLAUDE.md`, and complete AI Skills
-#    (including `skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md`)
+cargo reins init --dry-run
 cargo reins init
-
-# 2. Generate `reins.lock` (SHA-256 hashes of protected files + test & Kani harness inventories)
-cargo reins lock
-
-# 3. Commit the baseline & protect `reins.lock` / specs via CI + `.github/CODEOWNERS`
-git add -A && git commit -m "chore: initialize rust-rattle-reins governance"
-
-# 4. Run the L0/L2 supervision pipeline locally (fast feedback; enforce `--ci --base` in CI)
-cargo reins verify
-
-# 5. Run L1 coverage / mutation gates, L2 Kani proofs, and L3 Verus deductive proofs
-cargo reins coverage
-cargo reins mutants
-cargo reins kani          # Linux / macOS / Windows WSL2
-cargo reins verus         # Windows / macOS / Linux (L3 Verus crates)
+cargo reins doctor
 ```
 
-## Features
+Have the owner review the scope, assurance levels and examples before running
+`cargo reins lock`. Inspect the diff and commit the approved files and lock to
+the local Git repository. Upgrading from 0.2.x? Review the [migration notes](https://github.com/tangent999/rust-rattle-reins/blob/main/CHANGELOG.md)
+before updating an existing baseline.
 
-- **Cross-platform pure Rust**: runs natively on Windows, macOS, and Linux (`x86-64` and `ARM64`), MSRV **Rust 1.88+**.
-- **Per-crate Tiered Assurance Levels (`L0` / `L1` / `L2` / `L3`)** in `.reins.toml` (`[levels]`, `[l1]`, `[l2]`, `[l3]`).
-- **Auto-discovers single-crate and workspace projects via `cargo metadata`**: verifies every `L0`–`L2` member inherits `[lints] workspace = true` and every `L3` member enforces `[package.metadata.verus] verify = true` with strictly allow-listed Verus-proved lint policy.
-- **Zero burden on third-party crates**: workspace/package lints only govern *your* crates, never `crates.io` dependencies.
-- **Comprehensive L0 / L1 / L2 / L3 / L3+ supervision pipeline**:
-  1. `syn` AST anti-cheating source audit (blocks `#[allow]`, `#[expect]`, `#[ignore]`, nested `cfg_attr`, always-false `#[cfg(any())]`/`#[cfg(false)]`, off-matrix/unpaired platform `cfg` in tests, `todo!`/`unimplemented!`/`dbg!`, out-of-tree `#[path = ".."]` & `include!("../...")`, L2 `#[cfg(kani)]` divergence / `kani::assume` / `#[kani::should_panic]`, L3 `#[cfg(verus_only)]` divergence / `assume` / `admit` / `admit::<()>()` / `axiom fn` / `#[verifier::external*]` / `#[verus::trusted]` / `use ...::verus as ...`, and `P3-G` unauthorized `reins-proved-ops` usage outside L3 `verus!` blocks)
-  2. Manifest lint-inheritance, L3 Verus metadata, `P3-G` `reins-proved-ops` dependency scoping & ancestor `.cargo/config` rustflags guard (blocks detached member manifests and `--cap-lints`; neutralizes `RUSTFLAGS` with `CARGO_ENCODED_RUSTFLAGS=""`)
-  3. Protected-file SHA-256 lock (`reins.lock` v3, incl. `crates/reins-proved-ops/`) & fail-closed Git tamper guard (`git status` + `--base <ref>` diff for CI)
-  4. Static **L2** per-`pub fn` contract & `#[kani::proof_for_contract]` coverage audit + Static **L3** `verus!`, `ensures`/`returns`, `P3-G` private-fn closure, and public API-safety coverage audit (runs on all platforms with zero external tools)
-  5. Formatting (`cargo fmt --all -- --check`) + strict compile-time `forbid` gate (`cargo clippy --all-targets -- -D warnings`)
-  6. Tests with `-- --include-ignored` + doc-tests + test, Kani harness & Verus L3 item inventory checks against `reins.lock`
-  7. **L1** `cargo reins coverage` (`cargo-llvm-cov`) & `cargo reins mutants` (`cargo-mutants`)
-  8. **L2** `cargo reins kani` (`cargo kani -Z function-contracts`) & **L3/L3+** `cargo reins verus` (`cargo verus verify -- --no-cheating`) & optional `--miri`
+### Each delivery
 
-> **Trust Anchor**: Local `cargo reins verify` provides fast feedback, while **protected CI (`cargo reins verify --ci --base origin/main`) + `.github/CODEOWNERS`** enforces tampering resistance. See [`THREAT_MODEL.md`](https://github.com/tangent999/rust-rattle-reins/blob/main/THREAT_MODEL.md).
+```sh
+cargo reins check
+cargo reins verify
+cargo reins report
+```
+
+Use `check` during development. Final `verify` adds release tests, the required
+coverage, mutation and proof tools for the selected packages, and configured
+delivery examples. `report` rechecks the latest result and file hashes.
+Check the package scope first. Verification and reporting return 0 for success,
+1 for failure and 2 for incomplete evidence.
+
+[Agent workflow](https://github.com/tangent999/rust-rattle-reins/blob/main/skills/rust-rattle-reins/references/local-delivery.md) · [中文指南](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/local.zh-CN.md) · [Release notes](https://github.com/tangent999/rust-rattle-reins/blob/main/CHANGELOG.md)
+
+## Tools by level
+
+- **L0** checks the approved baseline, Rust sources, formatting, Clippy, tests and release build.
+- **L1** adds coverage and mutation tests.
+- **L2** adds bounded verification of Kani contracts.
+- **L3** uses Verus with `--no-cheating`. Verus macros do not participate in ordinary mutation testing.
+
+Run `cargo reins doctor` to inspect a project. The optional `setup`, `bench`,
+`compare` and `codegen` commands and the WSL bridge need Python 3.11+.
+For Windows projects that use WSL, install the same CLI version in WSL too.
+The CLI embeds the helper scripts and Agent templates. A separate source
+checkout is unnecessary.
+
+For independent review run a trusted `cargo-reins verify --baseline PATH`
+with a reviewed lock outside the project. A shared writable user account
+still permits changes to tools and records.
 
 ## License
 

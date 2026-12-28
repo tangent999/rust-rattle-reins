@@ -21,3 +21,6 @@
 /crates/reins-contracts-macros/ @tangent999
 /crates/reins-proved-ops/      @tangent999
 /tests/regression/             @tangent999
+
+/reins-acceptance.toml          @tangent999
+/tests/local_acceptance.py     @tangent999

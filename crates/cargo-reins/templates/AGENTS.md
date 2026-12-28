@@ -2,6 +2,9 @@
 
 This repository uses **rust-rattle-reins** (`cargo-reins`) to govern AI-generated Rust code across **Tiered Assurance Levels (L0–L3+)**: compile-time `forbid` lints, AST anti-cheating audits, protected-file & Kani/Verus inventory hash locks (`reins.lock` v3), source coverage (`cargo-llvm-cov`), mutation testing (`cargo-mutants`), Kani native function contracts (`#[reins::requires]`/`#[reins::ensures]`), Verus unbounded deductive proofs (`verus!` / `--no-cheating`), L3+ proved zero-check execution (`reins-proved-ops`), and CI enforcement.
 
+Read skills/rust-rattle-reins/references/local-delivery.md for scope, evidence and measurement.
+Use cargo reins check while editing. Finish with cargo reins verify. GitHub CI is optional.
+
 Before writing or editing Rust code, read:
 1. [skills/rust-rattle-reins/SKILL.md](skills/rust-rattle-reins/SKILL.md) — Core workflow, L0–L3+ rules, and verification loop.
 2. [skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md](skills/rust-rattle-reins/references/l0-l3-setup-and-zero-check.md) — How to use `cargo-reins` / `reins-contracts` / `reins-proved-ops`, configure L0–L3 audits in `.reins.toml` & `Cargo.toml`, and apply L3+ zero-check speedups.

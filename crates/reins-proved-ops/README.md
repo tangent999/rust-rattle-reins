@@ -1,6 +1,15 @@
 # `reins-proved-ops`
 
-Human-audited, Verus-specified TCB primitives that lower **Assurance Level L3** unbounded deductive proofs (`verus!`, `--no-cheating`) directly to Rattle-grade zero-bounds-check, zero-zero-fill, LLVM-`assume`-guided machine code — **without ever granting arbitrary `unsafe` to AI-generated L3 kernels**.
+The functions here are trusted implementations with Verus specifications.
+Release builds retain assertions for memory safety, arithmetic and capacity.
+An invalid direct call can panic. Downstream projects should use the checked
+kernel API. The former generic proved_unreachable function has been removed.
+
+## Cargo installation
+
+Only in a governed L3 kernel, use `cargo add reins-proved-ops@0.3.0`.
+Match the vstd and Verus versions to the kernel. Review any callers of
+the removed `proved_unreachable` before upgrading from 0.2.x.
 
 ## Trust Model (`P3-G`)
 
@@ -8,13 +17,15 @@ Human-audited, Verus-specified TCB primitives that lower **Assurance Level L3** 
 - `cargo-reins` enforces that **only L3 Verus crates** may depend on `reins-proved-ops`, and **every executable `fn` (public or private)** inside an L3 crate depending on `reins-proved-ops` must live inside `verus! { ... }` and pass `cargo reins verus` (`--no-cheating`).
 - AI-authored L3 kernels retain `unsafe_code = "forbid"` in their own `Cargo.toml`.
 - **Never use with L2 Kani** (bounded proofs cannot soundly justify unchecked operations on arbitrary-length slices).
-- In debug/test/Miri runs (`cfg!(debug_assertions)`), every primitive dynamically validates its precondition via `debug_assert!`. In `--release`, every primitive lowers (`#[inline(always)]`) to unchecked loads/stores, uninitialized `Vec` spare-capacity writes, hardware `cmov`, and `core::hint::assert_unchecked` / `unreachable_unchecked`.
+- Slice and array indices, unaligned read lengths and arithmetic are checked before access.
+- Buffer operations check spare capacity and source ranges before raw writes.
+- Inlining may remove redundant checks. Measure generated code for each target.
+- The Cargo supervisor protects these files. Verus trusts the primitive implementations.
 
 ## Primitive Summary
 
-- **Zero-check indexing**: `slice_get_unchecked`, `slice_set_unchecked`, `array_get_unchecked`, `array_set_unchecked`
-- **Single-instruction unaligned word loads**: `slice_read_u32_le_unchecked`, `slice_read_u64_le_unchecked`
-- **Proof → LLVM hints & unchecked math**: `proved_assume` (`llvm.assume`), `proved_unreachable`, `proved_select_unpredictable` (hardware `cmov`), `proved_add`, `proved_sub`, `proved_usize_to_u8`, `proved_u32_to_usize`
+- **Checked primitive entry points**: `slice_get_unchecked`, `slice_set_unchecked`, `array_get_unchecked`, `array_set_unchecked`
+- **Unaligned word loads**: `slice_read_u32_le_unchecked`, `slice_read_u64_le_unchecked`
 - **Capacity-tracked zero-zero-fill buffer (`ProvedBuf<T>`)**: `with_capacity`, `ensure_spare`, `len`, `is_empty`, `as_slice`, `get_unchecked`, `push_unchecked`, `push2_unchecked`, `extend_from_subslice_unchecked`, `extend_tag_and_subslice_unchecked`, `extend_repeat_unchecked`, `extend_from_within_unchecked`, `into_vec`
 
 ## Minimal L3+ Usage Example

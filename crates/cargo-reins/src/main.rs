@@ -482,31 +482,7 @@ also_require_kani = false
             "performance.md",
             include_str!("../templates/performance.md"),
         ),
-        (
-            "performance.zh-CN.md",
-            include_str!("../templates/performance.zh-CN.md"),
-        ),
         ("acceptance.md", include_str!("../templates/acceptance.md")),
-        (
-            "acceptance.zh-CN.md",
-            include_str!("../templates/acceptance.zh-CN.md"),
-        ),
-        (
-            "local-delivery.zh-CN.md",
-            include_str!("../templates/local-delivery.zh-CN.md"),
-        ),
-        (
-            "workflow.zh-CN.md",
-            include_str!("../templates/workflow.zh-CN.md"),
-        ),
-        (
-            "l0-l3-setup-and-zero-check.zh-CN.md",
-            include_str!("../templates/l0-l3-setup-and-zero-check.zh-CN.md"),
-        ),
-        (
-            "lint-cheatsheet.zh-CN.md",
-            include_str!("../templates/lint-cheatsheet.zh-CN.md"),
-        ),
     ] {
         write_template_file(
             &ws.root,
@@ -515,22 +491,6 @@ also_require_kani = false
             opts.dry_run,
             opts.force,
         )?;
-    }
-    for (name, content) in [
-        (
-            "AGENTS.zh-CN.md",
-            include_str!("../templates/AGENTS.zh-CN.md"),
-        ),
-        (
-            "CLAUDE.zh-CN.md",
-            include_str!("../templates/CLAUDE.zh-CN.md"),
-        ),
-        (
-            "skills/rust-rattle-reins/SKILL.zh-CN.md",
-            include_str!("../templates/SKILL.zh-CN.md"),
-        ),
-    ] {
-        write_template_file(&ws.root, name, content, opts.dry_run, opts.force)?;
     }
     if opts.zh {
         println!(

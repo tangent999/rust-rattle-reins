@@ -1,0 +1,118 @@
+{
+  "version": "0.5.0",
+  "status": "passed",
+  "isolated": false,
+  "plan": [
+    "check",
+    "release-check",
+    "coverage",
+    "kani",
+    "verus",
+    "mutants"
+  ],
+  "baseline": "external lock",
+  "tool_sha256": "af3682e902218d1d34940f4985a4ba2d8ce5500c948f0ae0e695e96e180ea572",
+  "packages": {
+    "reins-contracts": "L0",
+    "reins-contracts-macros": "L0",
+    "reins-proved-ops": "L0",
+    "sculta-kernel": "L3",
+    "sculta-parse": "L2",
+    "sculta-reins": "L1"
+  },
+  "executables": {
+    "sculta-horology-reins": "69a9b096cdee1d768085891835a6af9e3b8ea42b08204788f84ab4a8018c74a0",
+    "sculta-reins": "87e2de41bc492442aeeee41ab63b82676d80e10b6e4d165d9351accfd42b3132"
+  },
+  "steps": [
+    {
+      "exit": 0,
+      "log_sha256": "f97cb15a2c70f35dcde21b3c4233c297f97252ecbd934e7be7ed4ff7a91f5ec6",
+      "name": "check",
+      "platform": "windows",
+      "proof_count": null,
+      "status": "passed",
+      "summary": [
+        "  OK (21 Rust file(s) AST-audited, 0 bypass attempts)",
+        "  OK (root `forbid` lints intact, all 6 member(s) satisfy L0–L3 manifest policy, no rustflags lint-capping detected)",
+        "  OK (`reins.lock` verified for 24 file(s); working tree clean)",
+        "  OK (sculta-parse [L2]: 13/13 `pub fn` contract + harness present (static only) [100.0% >= 100.0%], 13 Kani harness(es))",
+        "  OK (sculta-kernel [L3]: 20/20 `pub fn` inside `verus!` with specs [100.0% >= 100.0%], 22 `spec fn`, 13 `proof fn`)",
+        "  OK (test inventory intact: 20 discovered >= 20 locked)",
+        "  OK (Kani harness inventory intact: 13 discovered >= 13 locked)",
+        "  OK (Verus L3 inventory intact: 55 discovered >= 55 locked)"
+      ]
+    },
+    {
+      "exit": 0,
+      "log_sha256": "2889f91415f0ebde41f7cd5f1c623f981871fcfdb83b288c1692ff92e111aa82",
+      "name": "release-check",
+      "platform": "windows",
+      "proof_count": null,
+      "status": "passed",
+      "summary": []
+    },
+    {
+      "exit": 0,
+      "log_sha256": "86f6396f00a67df51dfe79678cdace0bfab94c59e13c44f2fbfa707a84afe2ae",
+      "name": "coverage",
+      "platform": "WSL/Linux",
+      "proof_count": null,
+      "status": "passed",
+      "summary": [
+        "  OK (`sculta-reins`: lines 91.5% >= 85.0%, regions 84.1% >= 80.0%)",
+        "  OK (`sculta-kernel`: lines 96.4% >= 85.0%, regions 96.1% >= 80.0%)",
+        "  OK (`sculta-parse`: lines 96.8% >= 85.0%, regions 96.8% >= 80.0%)"
+      ]
+    },
+    {
+      "exit": 0,
+      "log_sha256": "713f6a943b3831b9789b8dd612d64c8a1ee5f1abc19754e30a13fd1aa8570c4d",
+      "name": "kani",
+      "platform": "WSL/Linux",
+      "proof_count": 13,
+      "status": "passed",
+      "summary": [
+        "  OK (sculta-parse [L2]: 13/13 `pub fn` contract + harness present (static only) [100.0% >= 100.0%], 13 Kani harness(es))",
+        "Complete - 13 successfully verified harnesses, 0 failures, 13 total.",
+        "  OK (Kani package sculta-parse: 13 verified)",
+        "  OK (Kani function-contract proofs passed for 1 crate(s))"
+      ]
+    },
+    {
+      "exit": 0,
+      "log_sha256": "9c167b17cf53335a8046f8631e32ab8f7d87fc76a31045889e452795592944c0",
+      "name": "verus",
+      "platform": "windows",
+      "proof_count": 157,
+      "status": "passed",
+      "summary": [
+        "  OK (21 Rust file(s) AST-audited, 0 bypass attempts)",
+        "  OK (root `forbid` lints intact, all 6 member(s) satisfy L0–L3 manifest policy, no rustflags lint-capping detected)",
+        "  OK (sculta-kernel [L3]: 20/20 `pub fn` inside `verus!` with specs [100.0% >= 100.0%], 22 `spec fn`, 13 `proof fn`)",
+        "verification results:: 2408 verified, 0 errors",
+        "verification results:: 0 verified, 0 errors",
+        "verification results:: 157 verified, 0 errors",
+        "  OK (Verus package sculta-kernel: 157 verified)",
+        "  OK (Verus deductive proofs passed under `--no-cheating` for 1 L3 crate(s))"
+      ]
+    },
+    {
+      "exit": 0,
+      "log_sha256": "86c4d5f0f6b5f1d30e41977edea3e4217aa7c30358e8cb350de615809bf5db05",
+      "name": "mutants",
+      "platform": "WSL/Linux",
+      "proof_count": null,
+      "status": "passed",
+      "summary": [
+        "  Mutation limits: jobs=3, address_space_mib=2048 per Linux test process",
+        "  Summary (`sculta-reins`): caught=839, missed=52, timeout=1, allocation_failures=1, unviable=1 -> score 94.1% (min 80.0%)",
+        "  OK (`sculta-reins` mutation score 94.1% >= 80.0%)",
+        "  SKIP (`sculta-kernel` [L3]: `cargo-mutants` does not mutate inside `verus! { ... }` macro blocks; functional correctness is deductively proved by `cargo reins verus`)",
+        "  Mutation limits: jobs=3, address_space_mib=2048 per Linux test process",
+        "  Summary (`sculta-parse`): caught=206, missed=43, timeout=1, allocation_failures=0, unviable=1 -> score 82.8% (min 80.0%)",
+        "  OK (`sculta-parse` mutation score 82.8% >= 80.0%)"
+      ]
+    }
+  ]
+}

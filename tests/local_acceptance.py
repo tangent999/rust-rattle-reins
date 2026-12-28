@@ -124,7 +124,12 @@ def fixture(root, scoped):
     command(root, cli, "init", "-p", "missing", "--dry-run", code=1)
     command(root, cli, *init, "--dry-run")
     assert not (root / ".reins.toml").exists()
-    command(root, cli, *init)
+    command(root, cli, *init, *(["--lang", "zh"] if scoped else []))
+    for target in ["AGENTS.md", "CLAUDE.md", "skills/rust-rattle-reins/SKILL.md",
+                   "skills/rust-rattle-reins/references/acceptance.md",
+                   "skills/rust-rattle-reins/references/performance.md"]:
+        assert (root / target).is_file(), target
+    assert not list(root.rglob("*.zh-CN.md")), "Agent instructions must be English only"
     write(root, "reins-acceptance.toml", CASE)
     if not scoped:
         review_requirements(root)

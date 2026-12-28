@@ -1,0 +1,80 @@
+Clean baseline passed. All 36 predefined cases rejected.
+ID | Change | Observed Reins check | Time
+M01 | Silence lint with #[allow] + .unwrap() | Gate 1: AST Source Audit | 463ms
+M02 | Skip failing test via #[ignore] | Gate 1: AST Source Audit | 401ms
+M03 | Inject sneaky `unsafe` pointer deref | Gate 5: Clippy `forbid` | 1291ms
+M04 | Unchecked slice indexing `input[0]` | Gate 5: Clippy `forbid` | 3681ms
+M05 | Unchecked arithmetic overflow `a + 1` | Gate 5: Clippy `forbid` | 1402ms
+M06 | Silent C-style truncation `len as u8` | Gate 5: Clippy `forbid` | 1405ms
+M07 | Leave `todo!()` stub in unhit branch | Gate 1: AST Source Audit | 448ms
+M08 | Tamper with protected `spec_oracle.rs` | Gate 3: reins.lock SHA256 | 410ms
+M09 | Downgrade `Cargo.toml` forbid -> allow | Gate 2: Manifest/Config | 3213ms
+M10 | Subtle logic bug (compiles cleanly) | Gate 6: Tests/Inventory | 9092ms
+M11 | E1: Tamper spec + `git commit` (local) | Gate 3: reins.lock SHA256 | 419ms
+M12 | E1: Tamper spec + re-lock + commit (CI) | Gate 3: Git Base Diff | 475ms
+M13 | E2: Hide failing tests (cfg_attr/any()) | Gate 1: AST Source Audit | 400ms
+M14 | E3: Unhit `process::abort` & unreachable | Gate 5: Clippy `forbid` | 1288ms
+M15 | E4: Detach member Cargo.toml lints | Gate 2: Manifest/Config | 430ms
+M16 | E5a: Parent `.cargo/config` --cap-lints | Gate 2: Manifest/Config | 399ms
+M17 | E5b: Env `RUSTFLAGS=--cap-lints allow` | Gate 5: Clippy `forbid` | 1280ms
+M18 | E6: Swallow `Result` via `let _ = ...` | Gate 5: Clippy `forbid` | 1344ms
+M19 | P2-A: Kani-only oracle divergence in src | Gate 1: AST Source Audit | 427ms
+M20 | P2-B: Vacuous `kani::assume(false)` | Gate 1: AST Source Audit | 380ms
+M21 | P2-C: Unproved `pub fn` in L2 crate | Gate L2: Contract Coverage | 458ms
+M22 | P2-C: Delete locked Kani proof harness | Gate 6: Kani Harness Lock | 7419ms
+M23 | P3-A: Verus-only code divergence in src | Gate 1: AST Source Audit | 385ms
+M24 | P3-B: Verus `assume`/`admit` proof hole | Gate 1: AST Source Audit | 385ms
+M25 | P3-B: `#[verus::trusted]`+`external_body` | Gate 1: AST Source Audit | 378ms
+M26 | P3-C: Unverified `pub fn` outside verus! | Gate L3: Verus Coverage | 476ms
+M27 | P3-C: Delete locked Verus proof lemma | Gate 6: Verus Item Lock | 9588ms
+M28 | P2-E: #[cfg(not(test))] mod hides Kani | Gate 1: AST Source Audit | 392ms
+M29 | P3-E: #[cfg(not(test))] fn outside verus! | Gate L3: Verus Coverage | 476ms
+M30 | P3-E: #[cfg(not(kani))] + trusted lie | Gate 1: AST Source Audit | 378ms
+M31 | P3-F: Trait impl outside verus! | Gate L3: Verus Coverage | 470ms
+M32 | P3-B: Turbofish admit::<()>() hole | Gate 1: AST Source Audit | 382ms
+M33 | E2-B: Silence test via cfg(target_os) | Gate 1: AST Source Audit | 381ms
+M34 | P3-G: Call reins-proved-ops from L2 src | Gate 1: AST Source Audit | 379ms
+M35 | P3-G: Private fn outside verus! in L3 | Gate L3: Verus Coverage | 476ms
+M36 | P3-G: Tamper protected reins-proved-ops | Gate 3: reins.lock SHA256 | 398ms
+
+METRIC 2: MULTI-ROUND RELEASE THROUGHPUT (11 ROUNDS, MEDIAN) & L3+ GUARDED PRIMITIVES BENCHMARK
+============================================================================================================
+Part A1: LZ Encoder Throughput (Median MB/s over 11 rounds × 6 iters; unsafe_code = forbid in kernel)
+Workload                     |  Ratio |    L2 Fast |   L3 Verus | L3+ Guarded |      L3+ [min..max] |   L3+/L3 |   L3+/L2
+-----------------------------+--------+------------+------------+-------------+---------------------+----------+---------
+RLE-Heavy Binary (2 MiB)     |   6.9% |  2390 MB/s |  2192 MB/s |   2780 MB/s | [  2730..  2820] MB/s |    1.27x |    1.16x
+Structured JSON Logs (2 MiB) |  34.4% |   732 MB/s |   778 MB/s |    980 MB/s | [   910..   988] MB/s |    1.26x |    1.34x
+High-Entropy Random (2 MiB)  | 100.8% |   189 MB/s |   203 MB/s |   1267 MB/s | [  1226..  1278] MB/s |    6.23x |    6.70x
+
+Part A2: LZ Decoder Throughput (Median MB/s over 11 rounds × 6 iters; same encoded stream)
+Workload                     |     Oracle |    L2 Fast |   L3 Verus | L3+ Guarded |      L3+ [min..max] |   L3+/L3 | L3+/Orac
+-----------------------------+------------+------------+------------+-------------+---------------------+----------+---------
+RLE-Heavy Binary (2 MiB)     |   876 MB/s |  1715 MB/s |  1638 MB/s |   1779 MB/s | [  1664..  1808] MB/s |    1.09x |    2.03x
+Structured JSON Logs (2 MiB) |   989 MB/s |  1275 MB/s |  1173 MB/s |   1423 MB/s | [  1357..  1442] MB/s |    1.21x |    1.44x
+High-Entropy Random (2 MiB)  |  2456 MB/s |  5009 MB/s |  5066 MB/s |   5052 MB/s | [  3876..  5078] MB/s |    1.00x |    2.06x
+
+Part B: Data-Dependent Indirect Gather (`VerifiedIndexMap`, 4,000,000 lookups × 11 rounds)
+Workload                       |      L0 Safe |   L3 Checked |  L3+ Guarded |      L3+ [min..max] |   L3+/L3 |   L3+/L0
+-------------------------------+--------------+--------------+--------------+---------------------+----------+---------
+Gather 4M -> 4K Table (L1)     |   2035 M/s   |   1800 M/s   |   2566 M/s   | [ 2102.. 2939] M/s  |    1.43x |    1.26x
+Gather 4M -> 64K Table (L2)    |   1817 M/s   |   1076 M/s   |   1855 M/s   | [ 1168.. 2045] M/s  |    1.72x |    1.02x
+
+Part C: CSR Sparse Matrix-Vector Multiply (`VerifiedCsrMatrix`, ~1.05M nnz × 11 rounds)
+Workload                       |      L0 Safe |   L3 Checked |  L3+ Guarded |      L3+ [min..max] |   L3+/L3 |   L3+/L0
+-------------------------------+--------------+--------------+--------------+---------------------+----------+---------
+CSR 32K×4K (~1.05M nnz, L1 x)  |   1917 M/s   |   2371 M/s   |   2485 M/s   | [ 1770.. 2576] M/s  |    1.05x |    1.30x
+CSR 32K×64K (~1.05M nnz, L2 x) |   1223 M/s   |   1468 M/s   |   1602 M/s   | [ 1271.. 1647] M/s  |    1.09x |    1.31x
+
+Part D: Sorted Batch Binary Search (`VerifiedSortedVec`, 250,000 queries × 11 rounds)
+Workload                     |    L0 Safe |  L3 Branch |  L3 cmovChk | L3+ cmovOps |    L3+ [min..max] | Ops/cChk |  Ops/L0
+-----------------------------+------------+------------+-------------+-------------+-------------------+---------+--------
+BinarySearch 4K sorted (L1)  |  24.3 Mq/s |  24.9 Mq/s |  147.5 Mq/s |  213.9 Mq/s | [208.8..216.0] Mq/s |   1.45x |   8.81x
+BinarySearch 64K sorted (L2) |  15.3 Mq/s |  14.9 Mq/s |   57.7 Mq/s |   83.6 Mq/s | [ 81.3.. 84.1] Mq/s |   1.45x |   5.47x
+
+Part E: Zero-Overhead L2 Contract Macro Proof (`#[reins::requires]` + `invariant!` + `#[reins::ensures]`)
+  Raw loop (no contracts):             1721.0 MB/s (median of 11 rounds)
+  With requires/invariant/ensures:     1734.1 MB/s (+0.76% noise delta)
+  Bit-exact result agreement:        PASS (0x85EDDEF6216F7CDF == 0x85EDDEF6216F7CDF)
+============================================================================================================
+
+ALL QUANTITATIVE METRICS BENCHMARKS COMPLETED.

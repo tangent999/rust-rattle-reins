@@ -1,0 +1,29 @@
+input = "empty.txt"
+expected = "bezel.obj"
+build = "rustc -O / rustc -C opt-level=3 -C lto=fat -C codegen-units=1 / cargo build --locked --release --bins (Windows GNU 1.100.1)"
+rounds = 17
+warmup = 2
+seconds = 180
+min_gain_pct = 2
+max_rss_growth_pct = 10
+threads = 1
+
+[[candidate]]
+name = "official"
+program = "official/sculta-horology.exe"
+args = ["turn","4096","16","18.6","15.0","2.2","0.32","120","0.34"]
+
+[[candidate]]
+name = "lto"
+program = "lto/sculta-horology.exe"
+args = ["turn","4096","16","18.6","15.0","2.2","0.32","120","0.34"]
+
+[[candidate]]
+name = "start"
+program = "start/sculta-horology-reins.exe"
+args = ["turn","4096","16","18.6","15.0","2.2","0.32","120","0.34"]
+
+[[candidate]]
+name = "final"
+program = "final/sculta-horology-reins.exe"
+args = ["turn","4096","16","18.6","15.0","2.2","0.32","120","0.34"]

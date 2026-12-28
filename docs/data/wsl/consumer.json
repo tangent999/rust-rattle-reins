@@ -1,0 +1,516 @@
+{
+  "schema": 3,
+  "action": "bench",
+  "environment": {
+    "platform": "Linux-6.6.114.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "supervisor": "907293f676fcc78a0d76e524a530cdf2e26ca617eae5e7af01c1afe3d49464db",
+    "machine": "x86_64",
+    "python": "3.12.3",
+    "rounds": 11,
+    "warmup": 2,
+    "metric": "end-to-end process wall ns",
+    "memory": "peak direct process KiB",
+    "workloads": {
+      "end_to_end": {
+        "name": "end_to_end",
+        "input": "768639efc0a28b94ed3e6b25053b22bef2d96ed914cfddaab3210b62b3ed75ad",
+        "expected": "57348db0e9312e15b1669ff69f1c12d1ae46e8903edefc303fa57e33595a95b0",
+        "args": []
+      },
+      "construction_1000": {
+        "name": "construction_1000",
+        "input": "768639efc0a28b94ed3e6b25053b22bef2d96ed914cfddaab3210b62b3ed75ad",
+        "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "args": [
+          "construct"
+        ]
+      },
+      "reuse_8": {
+        "name": "reuse_8",
+        "input": "768639efc0a28b94ed3e6b25053b22bef2d96ed914cfddaab3210b62b3ed75ad",
+        "expected": "57348db0e9312e15b1669ff69f1c12d1ae46e8903edefc303fa57e33595a95b0",
+        "args": [
+          "repeat"
+        ]
+      }
+    }
+  },
+  "plan": "4c44bf88c2d08972ca5067b9219c882759e3dad4e5b333db0fd499cc84a7e270",
+  "pin": "39b1bffec583fbc3ce0bbd3ecaf27f3f63ab8b79030dc4a7028638e9cdb7dcc7",
+  "policy": {
+    "modules": [],
+    "base_commit": null,
+    "threads": null,
+    "max_candidates": 10,
+    "seconds": 120,
+    "strategies": [
+      "manual"
+    ]
+  },
+  "build": "cargo build --release",
+  "results": [
+    {
+      "name": "reference",
+      "argv": [
+        "consumer/decimal-consumer",
+        "reference"
+      ],
+      "strategy": "baseline",
+      "sha256": "a87da645059ea784bbaacf00e82a81e200331ab635f04f26230a5389795aa7f4",
+      "workspace": null,
+      "bin": null,
+      "threads": 1,
+      "error": null,
+      "workloads": {
+        "end_to_end": {
+          "samples_ns": [
+            3878451,
+            3642941,
+            3888548,
+            3741557,
+            4139919,
+            3971708,
+            3855915,
+            3930830,
+            4000575,
+            3775323,
+            3946690
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 3888548,
+          "min_ns": 3642941,
+          "max_ns": 4139919,
+          "mad_ns": 83160,
+          "max_kib": 22988
+        },
+        "construction_1000": {
+          "samples_ns": [
+            1905382,
+            1728241,
+            1710478,
+            1705664,
+            1768991,
+            1873091,
+            1860910,
+            1751577,
+            1679202,
+            1944933,
+            1800357
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 1768991,
+          "min_ns": 1679202,
+          "max_ns": 1944933,
+          "mad_ns": 63327,
+          "max_kib": 22988
+        },
+        "reuse_8": {
+          "samples_ns": [
+            16592658,
+            16152253,
+            17182120,
+            16716974,
+            16770318,
+            16559588,
+            16786444,
+            16583849,
+            16622377,
+            16597462,
+            17098456
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 16622377,
+          "min_ns": 16152253,
+          "max_ns": 17182120,
+          "mad_ns": 94597,
+          "max_kib": 22988
+        }
+      },
+      "changed_files": [],
+      "samples_ns": [
+        3878451,
+        3642941,
+        3888548,
+        3741557,
+        4139919,
+        3971708,
+        3855915,
+        3930830,
+        4000575,
+        3775323,
+        3946690
+      ],
+      "peak_kib": [
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988
+      ],
+      "median_ns": 3888548,
+      "min_ns": 3642941,
+      "max_ns": 4139919,
+      "mad_ns": 83160,
+      "max_kib": 22988
+    },
+    {
+      "name": "checked",
+      "argv": [
+        "consumer/decimal-consumer",
+        "checked"
+      ],
+      "strategy": "manual",
+      "sha256": "a87da645059ea784bbaacf00e82a81e200331ab635f04f26230a5389795aa7f4",
+      "workspace": null,
+      "bin": null,
+      "threads": 1,
+      "error": null,
+      "workloads": {
+        "end_to_end": {
+          "samples_ns": [
+            2984655,
+            3037457,
+            3153544,
+            3011140,
+            3127515,
+            3161509,
+            3095994,
+            2995675,
+            2993239,
+            2990287,
+            3598639
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 3037457,
+          "min_ns": 2984655,
+          "max_ns": 3598639,
+          "mad_ns": 52802,
+          "max_kib": 22988,
+          "gain_pct": 21.88711570488522,
+          "decision": "eligible"
+        },
+        "construction_1000": {
+          "samples_ns": [
+            1920436,
+            1717956,
+            1783316,
+            2039526,
+            1905252,
+            1760156,
+            1947516,
+            2158628,
+            1738720,
+            1848687,
+            1834173
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 1848687,
+          "min_ns": 1717956,
+          "max_ns": 2158628,
+          "mad_ns": 88531,
+          "max_kib": 22988,
+          "gain_pct": -4.505167069815505,
+          "decision": "uncertain"
+        },
+        "reuse_8": {
+          "samples_ns": [
+            10185989,
+            9804907,
+            9856568,
+            10008470,
+            10071922,
+            10046528,
+            9979762,
+            9882629,
+            10159661,
+            9976573,
+            10232520
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 10008470,
+          "min_ns": 9804907,
+          "max_ns": 10232520,
+          "mad_ns": 125841,
+          "max_kib": 22988,
+          "gain_pct": 39.78917696307814,
+          "decision": "eligible"
+        }
+      },
+      "changed_files": [],
+      "samples_ns": [
+        2984655,
+        3037457,
+        3153544,
+        3011140,
+        3127515,
+        3161509,
+        3095994,
+        2995675,
+        2993239,
+        2990287,
+        3598639
+      ],
+      "peak_kib": [
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988
+      ],
+      "median_ns": 3037457,
+      "min_ns": 2984655,
+      "max_ns": 3598639,
+      "mad_ns": 52802,
+      "max_kib": 22988,
+      "decision": "eligible",
+      "gain_pct": 21.88711570488522
+    },
+    {
+      "name": "verified",
+      "argv": [
+        "consumer/decimal-consumer",
+        "verified"
+      ],
+      "strategy": "manual",
+      "sha256": "a87da645059ea784bbaacf00e82a81e200331ab635f04f26230a5389795aa7f4",
+      "workspace": null,
+      "bin": null,
+      "threads": 1,
+      "error": null,
+      "workloads": {
+        "end_to_end": {
+          "samples_ns": [
+            3141778,
+            3531915,
+            2969357,
+            3060754,
+            3175383,
+            3025207,
+            3263304,
+            3343384,
+            3279723,
+            3425904,
+            3015974
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 3175383,
+          "min_ns": 2969357,
+          "max_ns": 3531915,
+          "mad_ns": 150176,
+          "max_kib": 22988,
+          "gain_pct": 18.340136215368823,
+          "decision": "eligible"
+        },
+        "construction_1000": {
+          "samples_ns": [
+            2194566,
+            1740254,
+            1834471,
+            1889510,
+            1969243,
+            2089456,
+            1726037,
+            2022160,
+            1842689,
+            1624774,
+            1787336
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 1842689,
+          "min_ns": 1624774,
+          "max_ns": 2194566,
+          "mad_ns": 116652,
+          "max_kib": 22988,
+          "gain_pct": -4.166103728057407,
+          "decision": "uncertain"
+        },
+        "reuse_8": {
+          "samples_ns": [
+            10364704,
+            10473545,
+            9880933,
+            10018185,
+            10144519,
+            10266408,
+            10184904,
+            10408662,
+            10012074,
+            10381175,
+            10270216
+          ],
+          "peak_kib": [
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988,
+            22988
+          ],
+          "median_ns": 10266408,
+          "min_ns": 9880933,
+          "max_ns": 10473545,
+          "mad_ns": 121889,
+          "max_kib": 22988,
+          "gain_pct": 38.23742536942821,
+          "decision": "eligible"
+        }
+      },
+      "changed_files": [],
+      "samples_ns": [
+        3141778,
+        3531915,
+        2969357,
+        3060754,
+        3175383,
+        3025207,
+        3263304,
+        3343384,
+        3279723,
+        3425904,
+        3015974
+      ],
+      "peak_kib": [
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988,
+        22988
+      ],
+      "median_ns": 3175383,
+      "min_ns": 2969357,
+      "max_ns": 3531915,
+      "mad_ns": 150176,
+      "max_kib": 22988,
+      "decision": "eligible",
+      "gain_pct": 18.340136215368823
+    }
+  ],
+  "required": [],
+  "untried": [],
+  "minimum": 5,
+  "memory": null,
+  "screen_seconds": 0.8227986850000022,
+  "stop": "completed",
+  "best": "checked",
+  "decision": "candidate_for_verification"
+}

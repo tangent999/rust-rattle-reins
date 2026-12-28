@@ -1,23 +1,33 @@
-# Reins 使用指南
+# Reins 中文文档
 
-[English](README.md) · [项目概览](../README.zh-CN.md)
+[English](README.md) · [项目首页](../README.zh-CN.md) · [快速上手](../README.zh-CN.md#快速上手)
 
-| 要做的事 | 从这里开始 | 重点确认 |
+## 按任务查找
+
+| 我想做什么 | 从哪看起 | 做完能得到什么 |
 |---|---|---|
-| 接入项目 | [本地验收](local.zh-CN.md) | 选择了哪些包、需要哪些工具、谁批准基线 |
-| 定义正确行为 | [验收样例](acceptance.zh-CN.md) | 正常输入、边界值、错误处理和出错后保持不变的内容 |
-| 优化一个慢函数 | [模块检查](acceptance.zh-CN.md) | 函数属于哪个包、哪些调用方需要回归 |
-| 比较多个方案 | [性能实验](performance.zh-CN.md) | 精确输出、配对试验、峰值内存和预算 |
-| 阅读实测结果 | [基准报告](benchmarks.zh-CN.md) | 对照实现、原始数据、回退和不确定性 |
-| 判断验收能保证什么 | [信任边界](../THREAT_MODEL.zh-CN.md) | 证明的输入范围、可信依赖和人工复核项 |
+| 不动现有代码，先试一次 | [跑通示例项目](../README.zh-CN.md#快速上手) | 一次验收通过，一次能复现的输出错误 |
+| 把 Reins 接入已有工作区 | [本地接入](local.zh-CN.md) | 确认哪些包要验收、需要哪些工具、基线放在哪里 |
+| 只排查一个慢函数 | [检查模块和调用方](acceptance.zh-CN.md#检查模块和调用方) | 相关代码的位置和指定测试的结果 |
+| 让 AI 明白哪些行为不能改 | [编写验收用例](acceptance.zh-CN.md) | 一条能发现部分输出或文件损坏的用例 |
+| 判断优化是否值得保留 | [性能优化指南](performance.zh-CN.md) | 有内存上限和独立验证样本的性能对比 |
+| 复核首页的性能数据 | [Sculta 和内核实测](benchmarks.zh-CN.md) | 每轮数据、对照条件和复现步骤 |
+| 判断一次验收能说明什么 | [可信边界](../THREAT_MODEL.zh-CN.md) | 哪些结论有证据、哪些假设仍需人工确认 |
 
-## 组件和维护
+## 我需要安装哪些包？
 
-- [验收工具](../crates/cargo-reins/README.zh-CN.md) · [契约](../crates/reins-contracts/README.zh-CN.md) · [可信操作](../crates/reins-proved-ops/README.zh-CN.md) · [已验证内核](../crates/reins-verus-kernel/README.zh-CN.md)
-- [测试命令](../tests/README.zh-CN.md) · [发布说明](../CHANGELOG.zh-CN.md) · [历史内核测试](performance-0.3.1.zh-CN.md)
+验收自己的项目，先装 [`cargo-reins`](../crates/cargo-reins/README.zh-CN.md) 就够了。下面的库按需引入。如果你只想用现成的高性能函数，也可以单独引入内核库。
 
-## 给 AI 的任务示例
+| 包 | 用途 |
+|---|---|
+| [`reins-contracts`](../crates/reins-contracts/README.zh-CN.md) | 为 Kani 编写函数的前置条件、后置条件和循环不变量 |
+| [`reins-verus-kernel`](../crates/reins-verus-kernel/README.zh-CN.md) | 在普通 Rust 项目中使用编解码、批量查找、间接查表、稀疏矩阵和十进制输出函数 |
+| [`reins-proved-ops`](../crates/reins-proved-ops/README.zh-CN.md) | 自己编写 L3 内核时，使用带 Verus 规格的底层操作 |
 
-项目的 [Agent 约定](../AGENTS.md)和[技能文件](../skills/rust-rattle-reins/SKILL.md)统一使用英文。验收标准由你保管。在已有基线的项目中，可以直接这样提出要求。
+## 想看完整代码？
 
-> 只优化导出模块。保持公开接口、错误行为和输出字节不变，回归实际调用方。用我提供的输入和另一组独立样本对比 Release 程序。峰值内存增加超过 10% 的方案淘汰。用我的外部基线重新执行完整验收。交付可执行文件的准确路径、报告、原始测速数据和失败记录。收益不确定就保留原版。
+- **了解有界证明。** 对照阅读[参考编解码器](../crates/reins-demo/src/spec_oracle.rs)、[优化实现](../crates/reins-demo/src/fast_codec.rs)和 [Kani 验证入口](../crates/reins-demo/tests/kani_proofs.rs)。先看输入长度，再判断证明覆盖了哪些情况。
+- **了解演绎证明。** 对照[编解码规格](../crates/reins-verus-kernel/src/spec_codec.rs)和[编码器实现](../crates/reins-verus-kernel/src/encode_kernel.rs)，再看[验收文件](../reins-acceptance.toml)如何把一条需求关联到具体证明。
+- **了解应用验收。** 运行[测试套件](../tests/README.zh-CN.md)，观察十进制导出工具和独立应用如何处理正常输入和错误输入。
+
+[Agent 工作约定（英文）](../AGENTS.md) · [Agent 技能（英文）](../skills/rust-rattle-reins/SKILL.md) · [发布说明](../CHANGELOG.zh-CN.md) · [历史测试记录](performance-0.3.1.zh-CN.md)

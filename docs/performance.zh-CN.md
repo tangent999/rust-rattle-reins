@@ -1,66 +1,117 @@
-# 性能优化与环境复验
+# 怎样判断一次优化值不值得保留
 
-[English](performance.md) · [文档目录](README.zh-CN.md)
+[English](performance.md) · [文档导航](README.zh-CN.md) · [实测数据](benchmarks.zh-CN.md)
 
-让 AI 在独立工作区准备候选版本，保留原版。先用完全相同的输入验证结果，再比较耗时。只运行可信的程序、计划和项目。可选命令依赖 Python 3.11 以上的标准库，L0 日常验收无需 Python。
+[Sculta 的一次实测](data/windows/bezel.json)中，有个候选把耗时从 90 毫秒降到了 31 毫秒，但峰值内存超过原来的 5 倍。在“内存最多增加 10%”的约束下，Reins 选中了另一个程序。
 
-## 给 Agent 的任务示例
+| 你想知道什么 | 用什么命令 | 能得到什么 |
+|---|---|---|
+| 手里的两个程序哪个更好？ | `bench` 和 `compare` | 输出是否一致、耗时波动和峰值内存 |
+| AI 提供的几个方案中，哪个达标且通过验收？ | `explore` | 与测速程序对应的验收结果，或保留原版的原因 |
+| 编译后的某个函数中还能看到指定检查吗？ | `codegen` | 针对该程序中这个函数的机器码分析结果 |
 
-> 只改导出模块。输出必须逐字节一致。原版、同算法保留检查版、证明版都要测。最多十个候选、筛选三十分钟，禁止新增并行，内存最多增加 10%，端到端耗时至少下降 5%。先交计划，再执行。保留原文件和复测命令，没有可靠收益就沿用原版。
+这些可选命令需要 Python 3.11 或更高版本，只用标准库。构建脚本和候选程序都会以当前用户权限运行，请使用可信的程序和工作区。
 
-先检查实际慢在哪里，按算法、数据布局、缓冲复用、分支、已证明操作的顺序考虑。只在用户同意后引入额外依赖或扩大范围。不要把保留输入用于调参。记录机器、编译器、构建选项、功能测试和测量原始数据。未通过证明的方案不得交付。
+## 手动对比两个 Release 程序
 
-## 准备计划
-
-在项目外建实验目录。放入原版和候选 Release 程序、两组不同的标准输入和对应的标准输出、用户批准的外部锁副本。路径相对计划文件解析，Windows 下程序名加 .exe。每次程序都在新空目录运行。下列文件名按实际替换。
+先用相同的编译器、目标平台、功能开关和优化参数构建两个程序。保存原程序，另建目录，放入两个可执行文件、一份有代表性的标准输入 `sample.in` 和你认可的标准输出 `sample.out`。在同一目录新建 `plan.toml`。Windows 下给两个程序路径加上 `.exe`。
 
 ```toml
 build = "cargo build --release --locked"
-input = "training.in"
-expected = "training.out"
-baseline = "approved.lock"
+input = "sample.in"
+expected = "sample.out"
 rounds = 11
 warmup = 2
+min_gain_pct = 5
+max_rss_growth_pct = 10
+threads = 1
 seconds = 1800
 max_candidates = 10
 strategies = ["buffer", "layout"]
-threads = 1
-min_gain_pct = 5
-max_rss_growth_pct = 10
-# 仅在 explore 时按需启用，填入完整 Git 提交号
-# modules = ["src/export"]
-# base_commit = "..."
+
+[[candidate]]
+name = "original"
+program = "./before"
+
+[[candidate]]
+name = "buffer"
+program = "./after"
+strategy = "buffer"
+```
+
+第一个候选是对照组。路径相对于计划文件所在目录解析。`build` 用来记录构建命令，测速前需要先编译好程序。
+
+```sh
+cargo reins bench plan.toml --out run.json
+cargo reins compare run.json
+```
+
+每次测速都要换一个新的报告文件名。程序从空目录启动，通过标准输入读取样本。退出码必须为 0，标准输出必须逐字节一致。计时包含进程启动和输入输出。错误消息和文件变化请另外写成[验收用例](acceptance.zh-CN.md)。
+
+### 怎么读筛选结果
+
+| 结果 | 含义 |
+|---|---|
+| `eligible` | 该负载的耗时和内存都达标了 |
+| `uncertain` | 两个中位数的差距不超过双方中位绝对偏差（MAD）之和的两倍，暂时无法认定有收益 |
+| `below_target` | 耗时降幅没有达到要求 |
+| `over_memory_limit` | 峰值内存增长超出限制 |
+| `missing_memory_measurement` | 缺少判断内存是否达标所需的数据 |
+
+请在同一台机器上比较。`max_kib` 只统计直接启动的进程，Windows 取工作集峰值，Unix 使用 `wait4`。除了中位数，还要看每轮数据 `samples_ns` 和波动指标 `mad_ns`。测速获胜的程序仍需正式验收。跨次比较时，每次保留各自的对照组，`compare` 需要兼容的第 3 版测速报告。
+
+想分清初始化和重复调用各花了多少时间，可以增加名为 `construction` 和 `reuse` 的 `[[workload]]`，分别设置 `input`、`expected` 和可选的 `args`。额外参数会追加到每个程序的参数后。在**第一个表之前**加上 `required = ["reuse"]`，就能同时要求端到端和复用场景达到提速目标。所有负载都必须满足输出和内存要求。
+
+## 让 AI 准备多个方案
+
+先给 AI 规定时间预算和允许修改的范围，让它定位热点，再为各个实现准备独立的工作区。Reins 负责测量和验收，代码由 AI 或开发者编写，最终合并由你决定。
+
+使用 `explore` 时，给上面的计划补充两处信息。
+
+1. 在**第一个 `[[candidate]]` 之前**插入下面这段配置。将批准的 `reins.lock` 副本保存为 `approved.lock`。预留一份没有参与调优的验证样本，它的内容必须与 `sample.in` 不同。
+
+```toml
+baseline = "approved.lock"
+
 [[workload]]
 name = "holdout"
 input = "reserved.in"
 expected = "reserved.out"
-[[candidate]]
-name = "original"
-program = "./before"
-[[candidate]]
-name = "buffer"
-program = "./after"
-workspace = "../candidate"
-bin = "exporter"
-strategy = "buffer"
 ```
 
-普通测速用 `cargo reins bench plan.toml --out run.json`，对比用 `cargo reins compare run.json`。可以继续添加候选和名为 construction、reuse 的 workload。由程序用额外的 args 区分构造、重复调用和完整操作。时间始终包括启动和 I/O。顶层加入 `required = ["reuse"]` 可要求重复调用也达标。所有输入都要检查字节结果和已配置的内存限制。峰值只覆盖直接进程，Windows 使用工作集峰值，Unix 使用 wait4。中位数差异不超过双方中位绝对偏差之和的两倍时，结论为收益不确定。测速 JSON 第 3 版需要重新建立基线，跨次对照保留各自原版。
+2. 在**第二个候选**的表内加上 `workspace = "../candidate"` 和 `bin = "exporter"`，按实际工作区路径和程序名填写。其他备选实现也要分别填写。如果只允许修改某些模块，在计划文件最前面添加 `modules = ["src/export"]` 和 `base_commit`，后者填写完整的 Git 提交号。
 
-## 自动筛选与交付
+```sh
+cargo reins explore plan.toml --seal
+cargo reins explore plan.toml --pin REVIEWED_DIGEST --out selection.json --require-gain
+```
 
-1. 运行 `cargo reins explore plan.toml --seal`，检查计划、范围、策略、文件和输入，保存 pin。程序、计划、锁副本或样本变化后重新确认。不要自动认可变化。
-2. 用 `cargo reins explore plan.toml --pin 已确认摘要 --out selection.json --require-gain`。按顺序预检所有输出，再交替运行原版与候选。端到端与独立 holdout 都要达到收益目标。策略白名单和线程声明受检查，Rayon、OpenMP、OpenBLAS 接收线程环境变量。任意程序的实际线程及算法仍需独立审核。设置 modules 和 base_commit 后检查相对提交的 Git 变化，忽略文件不在其中。
-3. 预算只覆盖候选筛选。到时停止试验，保留完整的合格轮次。按节省比例排序，对入选者单独运行完整的新验收，不复用证明。核对外部基线和交付二进制摘要，失败则继续下一合格者。不会自动修改代码或合并版本。
-4. 只有 `verified_candidate` 和匹配的 delivery 才代表产生了已验收候选。记录结果旁边的证据目录和每次淘汰原因。超时或缺失必要测量返回 2，基线无效或启用 --require-gain 后未达目标返回 1。没有收益就保留原版。性能不达标和功能不正确分别说明。
+先看第一条命令输出的 `pin`。核对计划、外部锁、待测程序、输入和预期输出后，把这个值填到第二条命令的 `REVIEWED_DIGEST` 位置。文件有变化时，先看哪里变了，再决定是否认可新摘要。
 
-## 查看机器码
+Reins 先检查输出，再交替运行对照组和候选。端到端测试和预留样本都要达到目标。候选数量或时间用完后停止筛选，入选者的完整验收另行计时。只有看到 `verified_candidate`，且交付文件的哈希与测速程序一致时，才考虑替换原程序。请一并保存报告旁的证据目录。
 
-`cargo reins codegen 文件 符号 --require-no-direct-bounds --forbid allocation` 分析交付文件的指定函数，需要 LLVM 工具或 objdump。验收配置 reins-acceptance.toml 中的 [[hotspot]] 指定 bin 和 symbol，默认要求没有直接越界失败引用，可加 `forbid = ["overflow", "allocation", "reallocation"]`。发现禁止引用为失败，符号缺失、内联、不能解码或存在无法解析的调用可能为未知。必需项未知时验收未完成。仅描述本函数的直接引用，不能从中推断全程序无检查。除法、分支、向量寄存器、清零与格式化线索都需要实测确认。
+加上 `--require-gain` 后，未达到性能目标会返回 1。不加时，保留原版也可以算一次正常完成的实验。证据不足或超时可能返回 2。线程配置通过环境变量传给 Rayon、OpenMP 和 OpenBLAS。其他线程、Git 忽略的文件，以及候选是否真的采用了声明的策略，仍需单独检查。
 
-## 切换工具组合和复用已批准证明
+## 查看热点函数的机器码
 
-- `cargo reins doctor --lang zh` 看选用原因和实际版本。`cargo reins setup` 根据当前目录策略预览下载命令、磁盘估算、已复用工具与安装位置。获准才加 --apply。L0 无需证明工具，--codegen 增加 LLVM 工具。WSL 单独配置，Kani 在 Linux 环境就绪后再验收。Verus 使用已审核发行包，用 --verus 指向 cargo-verus，不自动下载安装。遇到不兼容先复原对应版本的 Rust、Verus 和 vstd。
-- `cargo reins setup --rust 1.100.1 --run doctor` 只对本次子进程选用已安装的组合，不修改全局默认值。切回旧版时改回其固定版本。备齐依赖后可以设置 CARGO_NET_OFFLINE=true 离线复验。
-- 默认每次重新证明。确需复用时，先把 REINS_RECEIPTS 设为已有的、受权限保护的项目外目录，运行 `cargo reins verify --fresh`。保存编号目录中的 report.json 和日志。由用户独立核准报告的 SHA-256，不能由 Agent 自行认可。摘要只能确认内容，不能证明来源。
-- 同一环境运行 `cargo reins verify --reuse-proof 原报告路径 --proof-sha256 用户批准的摘要`。仅复用输入、包、依赖解析、环境、工具、构建选项一致且日志完整的原始 Kani 和 Verus 证据。摘要不匹配阻止验收，不满足复用条件就重新证明。测试、覆盖率、变异测试和交付照常运行。CI 不复用。构建依赖忽略文件、外部状态变化或权限无法隔离时必须重新验证。
+```sh
+cargo reins codegen BINARY SYMBOL --require-no-direct-bounds --forbid allocation
+```
+
+把 `BINARY` 换成通过验收的 Release 文件，`SYMBOL` 换成 LLVM 工具或 objdump 可以定位的函数符号。找到禁止的直接引用会导致检查失败。符号缺失、重名、指令无法解码或跳转目标不明时，可能返回 `unknown`（退出码 2）。没有发现直接引用也只代表当前函数。分支、除法、向量寄存器、清零和格式化的统计可作为继续排查的线索。
+
+如果要求验收时检查指定函数是否直接引用边界检查，请在 `reins-acceptance.toml` 中添加 `[[hotspot]]`，填写 `bin` 和 `symbol`。可用 `forbid = ["overflow", "allocation", "reallocation"]` 追加限制。更改基线前先审查。[Sculta 实测报告](benchmarks.zh-CN.md)保留了两项无法下结论的检查。
+
+## 工具链与证明复用
+
+`cargo reins setup` 可以预览工具清单、安装命令和磁盘空间。`--level L0` 只看最小组合，`--codegen` 增加 LLVM 工具。确认后再加 `--apply`。WSL 需要单独配置。使用 Verus 时，通过 `--verus PATH_TO_CARGO_VERUS` 指定已审核的程序，确保 Rust、vstd 和求解器版本匹配。工具不会自动下载 Verus。
+
+`cargo reins setup --rust 1.100.1 --run doctor` 只为这次子进程选用已安装的工具组合，不改默认编译器。依赖和工具链都已下载好时，可以设置 `CARGO_NET_OFFLINE=true` 离线运行。
+
+默认每次都会重新证明。需要在本地复用时，把 `REINS_RECEIPTS` 指向项目外已存在、受权限保护的目录。先运行 `cargo reins verify --fresh`，保留编号目录里的 `report.json` 和日志。由你独立确认报告的 SHA-256，再运行下面的命令。
+
+```sh
+cargo reins verify --reuse-proof PATH_TO_REPORT_JSON --proof-sha256 APPROVED_SHA256
+```
+
+摘要无效时验收会被拒绝。只有原始 Kani 或 Verus 检查成功、日志完整，且输入、包、工具、工作区、构建环境、CLI 和离线依赖解析结果都匹配时才能复用。缓存未命中就重新证明。测试、覆盖率、变异测试和交付仍会执行。CI 不复用证明。依赖外部状态或可能变化的忽略文件时，请重新验证。

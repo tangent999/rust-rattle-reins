@@ -22,13 +22,15 @@ Both environments matched the reference for 22 official cases, 44 compatibility 
 | sculta-parse · L2 | 96.8% / 96.8% | 82.8% | 13 Kani harnesses |
 | sculta-kernel · L3 | 96.4% / 96.1% | Outside mutation scope | 157 Verus checks |
 
-The application tests cover face order and coordinates, rejecting excessive mesh sizes without partial output, and rejecting fractional flute counts. Application mutations included 839 caught, 52 missed, one timeout, one allocation failure and one unviable change. The parser had 206 caught, 43 missed, one timeout and one unviable change. Both cleared the 80% threshold. These scores leave test gaps. Two optional code inspections (`append_rail_faces` and `append_closed_grid_faces`) returned unknown due to unresolved transfers. Neither establishes absence of bounds checks.
+The application tests cover face order and coordinates, rejecting excessive mesh sizes without partial output, and rejecting fractional flute counts. Application mutations included 839 caught, 52 missed, one timeout, one allocation failure and one unviable change. The parser had 206 caught, 43 missed, one timeout and one unviable change. Both cleared the 80% threshold. These scores leave test gaps.
+
+Two optional code inspections (`append_rail_faces` and `append_closed_grid_faces`) returned unknown due to unresolved transfers. Neither establishes absence of bounds checks.
 
 ## The effect of two edits
 
 The [paired experiment](data/windows/paired.json) compares [525f4a1](https://github.com/tangent999/sculta-reins/tree/525f4a1aba7889f5e8f33bd95b426ae607575fd1) with e97b68d. The new code writes four decimal digits per step using two proved pairs and estimates 96 bytes per vertex when preallocating large output buffers. The proof covers the digit representation. Capacity planning is a performance heuristic.
 
-On Windows, check all 258,531,715 bytes first, then alternate order for 13 pairs with stdout redirected to NUL. Each sample sums the process times for one suite. These are medians of those totals.
+On Windows, we checked all 258,531,715 bytes first, then alternated the order for 13 pairs with stdout redirected to NUL. Each sample sums the process times for one suite. These are medians of those totals.
 
 | Suite | Before | After | Time change | Faster pairs |
 |---|---:|---:|---:|---:|
@@ -82,13 +84,24 @@ Eight large templates repeated three times produce 24 files per build. Null-devi
 
 The highest WSL2 peak RSS reported across the large jobs rose from 2,688 KiB to 767,616 KiB (about 750 MiB). These are per-process peaks. Whole-file buffering is a poor fit for many parallel workers. The WSL2 sync result was slower than upstream. Repeat it on the deployment disk before making a capacity decision.
 
-In a [separate Windows bench run](data/windows/bezel.json), the [plan](data/windows/bezel.toml) required the exact 24,031,723-byte output, at least 2% improvement and no more than 10% extra peak memory. After two warmups and 17 timed rounds, upstream, LTO, pre-edit and final medians were 89.615, 75.154, 38.229 and 30.942 ms. Peak working sets were 5,156, 4,000, 49,808 and 27,564 KiB. Both Sculta Reins candidates exceeded that budget. **Reins selected LTO for further verification.** This experimental budget is separate from the application's acceptance policy.
+### A memory limit changes the winner
 
-## Reins in isolation
+In a [separate Windows trial](data/windows/bezel.json), the [plan](data/windows/bezel.toml) required an exact 24,031,723-byte output, at least 2% lower elapsed time and at most 10% more peak memory. We timed 17 rounds after two warmups.
+
+| Program | Median | Peak working set | Decision |
+|---|---:|---:|---|
+| Upstream | 89.615 ms | 5,156 KiB | Reference |
+| Upstream fat LTO | 75.154 ms | 4,000 KiB | **Selected for verification** |
+| Sculta Reins before edits | 38.229 ms | 49,808 KiB | Over memory budget |
+| Sculta Reins after edits | 30.942 ms | 27,564 KiB | Over memory budget |
+
+The memory cap applies to this experiment. The application's functional acceptance policy had no such cap. A binary could therefore pass functional verification and still be rejected for this workload.
+
+## Policy fixtures and kernel throughput
 
 On Windows and WSL2, the clean fixture passed and all 36 predefined violations were rejected. The suite exercises syntax, manifests, protected inventories and proof coverage. Only the Reins outcomes are measured here. It does not establish an evasion probability or independently benchmark plain Cargo and Clippy.
 
-Release throughput below uses 11-round medians. Each pair reads L3 checked → L3+ guarded. Higher is better. Search compares conditional-move implementations. LZ paths can change the algorithm. The ratios do not isolate the cost of one bounds check.
+Release throughput below uses 11-round medians. Each pair reads L3 checked → L3+ guarded. Higher is better. Both search paths use conditional moves. The L3+ implementation also interleaves four independent queries on a single thread. LZ paths can change the algorithm. The ratios do not isolate the cost of one bounds check.
 
 | Workload | Windows | WSL2 |
 |---|---:|---:|
@@ -105,7 +118,7 @@ Release throughput below uses 11-round medians. Each pair reads L3 checked → L
 | Search 4K, Mq/s | 89.1 → 152.3 | 165.8 → 259.6 |
 | Search 64K, Mq/s | 29.0 → 51.9 | 61.2 → 89.9 |
 
-Random decode slowed on WSL2. The contract loop returned the same result with and without annotations. Throughput differences of +0.14% and −0.37% are too small to claim a gain. [Windows metrics](data/windows/metrics-050.txt) · [WSL2 metrics](data/wsl/metrics-050.txt) · [CLI packaging regression run](data/windows/metrics-051.txt).
+Random decode slowed on WSL2. The contract loop returned the same result with and without annotations. Throughput differences of +0.14% and −0.37% are too small to claim a gain. [Windows metrics](data/windows/metrics-050.txt) · [WSL2 metrics](data/wsl/metrics-050.txt) · [CLI metrics rerun](data/windows/metrics-051.txt).
 
 A separate consumer fetched the published kernel and checked 100,006 integers plus malformed input. End-to-end medians for reference / checked / verified were [11.854 / 9.093 / 8.873 ms on Windows](data/windows/consumer.json) and [3.889 / 3.037 / 3.175 ms under WSL2](data/wsl/consumer.json). The checked version won the eight-use comparison on both platforms. Measure reuse and construction independently.
 

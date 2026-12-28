@@ -1,68 +1,83 @@
-# Review a change before accepting it
+# Turn a requirement into a test
 
-[简体中文](acceptance.zh-CN.md)
+[简体中文](acceptance.zh-CN.md) · [All guides](README.md) · [Local setup](local.md)
 
-Use Reins from the project root. The commands below are local. A remote repository is optional.
+“Handle bad input correctly” leaves an important question unanswered. If the program encounters an invalid value halfway through an export, what happens to the existing file?
 
-## Start with one slow module
+The [decimal exporter](../tests/metrics/src/bin/decimal_export.rs) must exit with code 1, print nothing to stdout and leave the old file intact. You can review that behavior without reading Rust or a proof.
+
+## Write the case
+
+This case comes from [`reins-acceptance.toml`](../reins-acceptance.toml) in the repository root. In your own project, use the name of your binary and its real arguments.
+
+```toml
+[[case]]
+id = "decimal-preserve"
+requirement = "An invalid value must leave the existing output unchanged"
+bin = "decimal_export"
+args = ["--output", "output.txt", "42", "invalid"]
+stdout = ""
+exit = 1
+file_before = "保留旧文件\r\n"
+file_after = "保留旧文件\r\n"
+```
+
+Reins creates `output.txt` in a fresh directory and runs the Release program there. The first valid number makes it possible to catch an implementation that writes a partial result. Reins compares the file bytes after the program exits, including the original CRLF. An implementation that clears the file and returns the right error code still fails.
+
+- `stdout` and `stderr` are checked only when specified. An empty string requires zero bytes. Omitting `exit` expects success.
+- `file_before` sets the initial contents. `file_after` asserts the final contents. The example passes a relative path in `args`.
+- `max_ms` covers one wall-clock invocation, including startup and polling. Use [paired trials](performance.md) to make performance claims.
+
+## Check that the case rejects a bad result
+
+Add this block to a **copy** of the complete file called `candidate.toml`.
+
+```toml
+[[counterexample]]
+id = "file-truncated"
+case = "decimal-preserve"
+file_after = ""
+```
+
+```sh
+cargo reins spec
+cargo reins spec --proposal candidate.toml
+cargo reins spec --proposal candidate.toml --json
+```
+
+The proposal command leaves the active file alone. Look for `"rejected": true` on `file-truncated` in the JSON output. It means the case catches an empty file. This substitutes a wrong observation into the comparison. It does not run a broken exporter. A difference only on an unchecked channel will be missed and fails review.
+
+## Read the evidence behind a requirement
+
+A `[[requirement]]` links a human description to case IDs through `cases` or to a specific proof through `proof` and `proof_scope`. The repository illustrates the difference.
+
+| ID | Evidence | What you can conclude |
+|---|---|---|
+| `DEC-02` | `decimal-preserve` | The tested invocation left the file unchanged |
+| `LZ-01` | [Kani harness](../crates/reins-demo/tests/kani_proofs.rs) | The encoded length bound holds for empty inputs and inputs of exactly two bytes, with unwind bound 4 |
+| `LZ-02` | [Verus encoder](../crates/reins-verus-kernel/src/encode_kernel.rs) | Decoding the encoded bytes with the specified decoder recovers the input in the model |
+
+A requirement without evidence blocks acceptance. Use the exact proof ID shown by `spec --json` and document assumptions and bounds. Review `requirements[].evidence` and `gaps` in the verification report. The tool cannot decide whether the theorem captures your intention.
+
+`inputs`, `errors`, `tolerance`, `resources` and `performance` explain the requirement. Put enforceable conditions in cases, proof clauses or benchmark plans. A tolerance description alone does not enable approximate comparisons. `oracle` names the reference and never executes a command. An optional `[requirement.zh]` supplies translated descriptions.
+
+## Inspect a module
+
+You can start before adopting Reins across a workspace. Replace the paths and package names with your own.
 
 ```sh
 cargo reins init --module src/export --dry-run
 cargo reins inspect --module src/export --test-filter exports --caller ui
 ```
 
-Replace the directory with a single Rust file if desired. The preview lists the owner, files, exported names used elsewhere and unreadable caller files. These are candidate references based on syntax. Macros, dynamic dispatch and aliases can hide calls. A common name may produce extra matches. No scope or lock is written.
+The preview reports the owner, files and possible uses of exported names. It also flags unreadable files. Macros, aliases and dynamic dispatch can hide callers. Common names can produce false matches.
 
-Inspection audits the selected sources and runs the owning package's tests. A filter must execute at least one test. Repeat `--caller PACKAGE` to run the full test targets of consumers through their existing interfaces. With no filter, a package with no tests is shown as zero. Inspect the counts. Neither command grants package assurance.
+`inspect` audits the selected source and runs the owner's tests. A filter must match at least one test. Without a filter, check that the reported count is useful. Repeat `--caller PACKAGE` for each consumer whose full test targets should run. These commands leave the policy and lock unchanged.
 
-For an L3 kernel, agree on the extraction boundary before moving code. Retain the original public API and dispatcher. Compare outputs and errors on the same corpus through the old and new paths. Measure construction and repeated calls. Keep the previous implementation available until acceptance so the dispatcher can be switched back. If extraction is declined, continue using inspection.
+When extracting an L3 kernel, keep the public API stable. Exercise both paths through the caller and compare their output and errors on the same inputs. Measure construction and reuse separately.
 
-## Write a one-page behavior agreement
+## Give the agent a concrete task
 
-Agree on inputs, results, invalid inputs, equality criteria, memory and timing before changing implementation. Save the following as `reins-acceptance.toml` for a binary named `exporter` that prints one number. Replace the values with reviewed expectations.
+> Optimize only the export module. Keep the public API, output bytes and failure behavior. Verify that invalid input leaves the existing file intact. Run the caller's tests. Compare Release binaries on my examples and a separate validation set. Reject a peak memory increase above 10%. Leave my baseline unchanged. Return the verification report, executable path and raw timings, including rejected candidates.
 
-```toml
-[[requirement]]
-id = "DEC"
-title = "Signed decimal"
-inputs = "The argument -7"
-errors = "No invalid input claim"
-tolerance = "Exact bytes with LF"
-resources = "No allocation claim"
-performance = "One invocation under 5 seconds"
-cases = ["negative"]
-oracle = "Reviewed output bytes"
-
-[[case]]
-id = "negative"
-requirement = "Print minus seven"
-bin = "exporter"
-args = ["-7"]
-stdout = "-7\n"
-max_ms = 5000
-
-[[counterexample]]
-id = "lost-sign"
-case = "negative"
-stdout = "7\n"
-```
-
-Optional `[requirement.zh]` immediately after the requirement supplies translated title, inputs, errors, tolerance, resources, performance and optional proof_scope. Text describes the intent. Only linked observations and configured gates execute. The oracle label is a reference, never a command. A tolerance description does not enable approximate comparison. Case assertions remain exact. For file preservation use a relative output argument `output.txt`, `file_before`, `file_after` and the expected `exit`. The default exit is 0. Explicit `stderr` checks exact error output. `max_ms` measures one wall-clock invocation including process startup and polling. Use repeated benchmarks for speed claims.
-
-A counterexample substitutes independent wrong observations for one case. Unspecified channels retain the expected values. A difference only on an unchecked channel is a miss. A miss fails review and acceptance and names the linked requirement. This tests the example oracle, without claiming to test arbitrary faulty implementations.
-
-## Compare, verify and deliver
-
-```sh
-cargo reins spec
-cargo reins spec --proposal candidate.toml
-cargo reins spec --json
-cargo reins verify
-cargo reins report
-```
-
-A proposal is a complete candidate file. Review the old and new values before replacing anything. The active file stays unchanged. Look for dropped cases, narrower inputs, changed tolerance or weaker error handling. Static hints flag suspicious clauses. A preview does not run proofs. Inspect the contract IDs in JSON. To link a proof, add `proof` with one exact ID and `proof_scope` with the reviewed input range, assumptions and unwind bounds on a requirement. A proof link combines an inventory target with a successful verification of its package. It cannot establish that prose matches the theorem.
-
-A requirement with no evidence blocks formal acceptance. Version 0.3 case-only files remain supported. Have a human review and authorize any new baseline. The optional `[contract_inputs]` lock section tracks L2 signatures, clauses and harnesses and L3 public signatures with their parsed clauses. Existing locks without this section do not detect that drift. Establish a reviewed new baseline before using proof links. Do not regenerate it to silence a discrepancy.
-
-Review `requirements[].evidence` and `gaps`. JSON schema 2 uses `passed`, `failed`, `incomplete` and `diagnostic`. Scripts reading older status strings must migrate. Use `--lang zh` for Chinese summaries. Machine keys, user data, raw compiler output and verifier logs keep their original language. Reverify after upgrading. Do not reuse old receipts as current evidence.
+Review any proposal that removes a case, narrows the input domain or relaxes error handling. After approval, follow [the baseline and verification steps](local.md#approve-the-baseline-once).

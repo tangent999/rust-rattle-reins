@@ -1,133 +1,117 @@
-# Performance experiments and tool selection
+# Decide whether to keep an optimization
 
-[简体中文](performance.zh-CN.md) · [Guide index](README.md)
+[简体中文](performance.zh-CN.md) · [All guides](README.md) · [Benchmark results](benchmarks.md)
 
-Use the installed CLI from the Cargo root. Only run plans and workspaces you trust.
-Programs and build scripts run with your account's permissions. The optional commands
-below use Python 3.11+ and its standard library. Ordinary L0 verification stays native.
+A change can be faster and still be a poor fit. In the [Sculta memory experiment](data/windows/bezel.json), a 31 ms candidate beat a 90 ms baseline, but needed more than five times its peak working set. With a 10% memory growth limit, Reins selected a different program.
 
-## Start small
+| Question | Command | What it tells you |
+|---|---|---|
+| How do two binaries compare? | `bench` and `compare` | Output agreement, timing variation and peak memory |
+| Which candidate meets the budget and passes verification? | `explore` | A fresh verification result tied to the measured executable, or a reason to keep the baseline |
+| Does this compiled function reference a particular check? | `codegen` | A finding about one symbol in one binary |
 
-1. Save the original Release program, public API, inputs and exact expected stdout.
-   Keep a second input for validation. Record the original commit and the approved
-   external copy of `reins.lock`. Use separate worktrees for code variants.
-2. Ask the agent for a budget and permitted changes. Profile first. Try less work,
-   a better layout, buffer reuse and branching before proof-dependent operations.
-   Use the same compiler, flags and machine. Preserve an unmodified reference,
-   a checked implementation of the same algorithm and the verified implementation.
-3. Build candidates. Store plans and evidence outside the worktrees. Preview with
-   `cargo reins bench plan.toml --seal` and run
-   `cargo reins bench plan.toml --out run.json`. Read `cargo reins compare run.json`.
-   Input goes to stdin. Paths resolve from the plan. Each run uses an empty working
-   directory. Add platform executable extensions where needed.
+These optional commands use Python 3.11+ and its standard library. Run only trusted programs and workspaces. Build scripts and candidates execute with your permissions.
+
+## Compare two Release binaries
+
+Build both programs with the same compiler, target, features and optimization settings. Keep the original executable. Put a copy of each binary, a representative stdin file (`sample.in`) and reviewed stdout bytes (`sample.out`) next to `plan.toml`. On Windows, include `.exe` in both program paths.
 
 ```toml
 build = "cargo build --release --locked"
-input = "training.in"
-expected = "training.out"
-baseline = "approved.lock"
+input = "sample.in"
+expected = "sample.out"
 rounds = 11
 warmup = 2
+min_gain_pct = 5
+max_rss_growth_pct = 10
+threads = 1
 seconds = 1800
 max_candidates = 10
 strategies = ["buffer", "layout"]
-threads = 1
-min_gain_pct = 5
-max_rss_growth_pct = 10
-# For explore only, uncomment both and supply a real 40/64 digit Git commit.
-# modules = ["src/export"]
-# base_commit = "..."
+
+[[candidate]]
+name = "original"
+program = "./before"
+
+[[candidate]]
+name = "buffer"
+program = "./after"
+strategy = "buffer"
+```
+
+The first candidate is the reference. Paths are relative to the plan. The `build` field records how you built the programs. Run the build yourself before measuring.
+
+```sh
+cargo reins bench plan.toml --out run.json
+cargo reins compare run.json
+```
+
+Use a fresh output path on every run. Each invocation starts in an empty directory, reads the supplied stdin and must exit successfully with exactly the expected stdout. Timing includes process startup and I/O. Check stderr and file behavior separately with [acceptance cases](acceptance.md).
+
+### Read the decision
+
+| Result | Interpretation |
+|---|---|
+| `eligible` | This workload met the time and memory requirements |
+| `uncertain` | The absolute difference in medians is at most twice the sum of the two median absolute deviations (MADs) |
+| `below_target` | The candidate missed the minimum percentage reduction in elapsed time |
+| `over_memory_limit` | Peak memory exceeded the permitted growth |
+| `missing_memory_measurement` | A required memory comparison could not be made |
+
+Compare on one host. `max_kib` covers the direct process, using peak working set on Windows and `wait4` on Unix. Inspect `samples_ns` and `mad_ns` alongside the median. A bench winner still needs verification. Keep each run with its own control. `compare` expects compatible schema 3 measurements.
+
+To separate setup cost from steady-state work, add `[[workload]]` entries named `construction` and `reuse` with their own `input`, `expected` and optional `args`. Workload arguments are appended to each program's arguments. Set `required = ["reuse"]` **before the first table** to require a gain on reuse as well as end-to-end execution. Every workload must return the expected bytes and satisfy the memory limit.
+
+## Let an agent propose candidates
+
+Give the agent a time budget and a list of permitted changes. Ask it to profile first and keep separate worktrees for each implementation. Reins measures the supplied programs. It never edits or merges them.
+
+For `explore`, extend the plan in two places.
+
+1. Insert the following block **before the first `[[candidate]]`**. Save an approved copy of `reins.lock` as `approved.lock`. Keep the second input out of tuning decisions. It must differ in content from `sample.in`.
+
+```toml
+baseline = "approved.lock"
+
 [[workload]]
 name = "holdout"
 input = "reserved.in"
 expected = "reserved.out"
-[[candidate]]
-name = "original"
-program = "./before"
-[[candidate]]
-name = "buffer"
-program = "./after"
-workspace = "../candidate"
-bin = "exporter"
-strategy = "buffer"
 ```
 
-Add workload sections named `construction` and `reuse` with appropriate inputs,
-expected bytes and optional `args` appended to every program's arguments. Those labels
-describe the supplied program's operation. Every time includes process launch and I/O.
-Use `required = ["reuse"]` at the top to require a gain there too. End-to-end timing
-always counts. Every workload must produce the right bytes and meet any memory cap.
-Peak KiB measures the direct process (Windows peak working set, Unix wait4 high water).
-Compare only on the same host. Inspect median, range, raw samples and median absolute
-deviation (MAD). A difference within twice the sum of MADs is uncertain.
-Benchmark JSON schema 3 requires a measurement made with the same schema. Multiple compatible
-reports keep their own paired controls. Do not merge measurement and proof claims.
-
-## Let the agent screen variants
+2. Add `workspace = "../candidate"` and `bin = "exporter"` inside the **second** candidate table. Replace the example values with the actual checkout and binary name. Repeat for each alternative. To restrict edits, put `modules = ["src/export"]` and `base_commit` with the full Git commit ID at the top of the plan, before any tables.
 
 ```sh
 cargo reins explore plan.toml --seal
 cargo reins explore plan.toml --pin REVIEWED_DIGEST --out selection.json --require-gain
 ```
 
-Replace the digest with the reviewed `pin`. This covers the plan, operator's lock,
-selected executables and input/expected files. Recheck changed plans with the owner.
-The agent supplies variants. Reins never writes candidate code or merges a winner.
-It enforces the strategy list, declared thread counts, optional Git change scope,
-maximum candidate count and wall-time budget for screening. Thread settings reach
-Rayon, OpenMP and OpenBLAS through environment variables. Other threading, ignored
-files and semantic strategy use need separate review. Use process isolation when
-those must be hard limits.
+Read the `pin` from the first command and substitute it for `REVIEWED_DIGEST` after review. The digest covers the plan, external lock, selected programs and workload files. If a file changes, inspect it before accepting a different digest.
 
-Each trial first checks all outputs, then alternates baseline and candidate order.
-A distinct holdout is mandatory and must meet the gain threshold. Keep its content
-out of tuning decisions. When the budget expires, incomplete trials are ineligible.
-Complete trials are ranked by percentage saved. Full fresh verification of finalists
-runs separately from the search budget. Each alternative needs a Git workspace,
-a `bin` matching the delivered artifact and the same approved external lock.
-The supervisor checks the exact measured binary hash. Keep the baseline unless the
-report says `verified_candidate` and identifies the matching delivered file.
-The output JSON and adjacent evidence directory record the decision and failures.
-Exit 2 indicates missing evidence or timeout. Exit 1 indicates invalid baseline or,
-with `--require-gain`, an unmet performance goal. Without that flag keeping the
-baseline can be a successful experiment. Preserve the original file for rollback.
+Reins checks outputs, then alternates reference and candidate runs. Both the end-to-end and holdout inputs must meet the target. Screening stops at the candidate or time limit. Full verification of finalists runs separately. Keep the existing executable unless the report says `verified_candidate` and the delivered file matches the measured hash. Keep the adjacent evidence directory.
 
-## Machine code
+With `--require-gain`, missing the performance goal returns 1. Without it, retaining the baseline can be a successful experiment. Missing evidence or a timeout can return 2. The thread setting configures Rayon, OpenMP and OpenBLAS. Review other threading, ignored files and whether the implementation actually uses its declared strategy.
 
-Run `cargo reins codegen BINARY SYMBOL --require-no-direct-bounds --forbid allocation`
-on the delivered Release file with LLVM tools or objdump. In `reins-acceptance.toml`,
-`[[hotspot]]` with `bin` and `symbol` requires the bounds check. Add
-`forbid = ["overflow", "allocation", "reallocation"]` for extra requirements.
-Found references fail that requirement. Missing, stripped or ambiguous symbols,
-undecodable instructions and unresolved transfers can yield unknown (exit 2).
-Absence of a direct reference only describes this symbol and binary. Branches,
-division, vector registers, zeroing and formatting are hints. Keep mandatory
-checks conservative. Static counts cannot establish speed or allocation totals.
+## Inspect a compiled function
 
-## Setup and reuse
+```sh
+cargo reins codegen BINARY SYMBOL --require-no-direct-bounds --forbid allocation
+```
 
-- `cargo reins doctor` lists scope, required steps, selection and actual tools.
-  `cargo reins setup` previews the project combination, estimated working space,
-  available disk, reuse, install commands and version-specific directory.
-  Use `--level L0` for a minimal preview. Only use `--apply` with approval.
-  Run `cargo reins setup --rust 1.100.1 --run doctor` in an installed profile.
-  The child receives a local PATH and RUSTUP_TOOLCHAIN. Repeat with an older
-  version to switch back. No global default changes. Set CARGO_NET_OFFLINE=true
-  with dependencies and toolchains already installed for offline checks.
-- Configure WSL separately for Linux gates. L2 needs Kani. L3 needs the matching
-  reviewed Verus release (pass `--verus PATH_TO_CARGO_VERUS`). The supervisor
-  does not automatically download Verus. Keep the matching vstd and solver.
-  Use `--codegen` to request LLVM tools. Nightly/Miri remain optional.
-- Fresh proofs are the default. For an explicitly trusted local verification,
-  set REINS_RECEIPTS to an existing, permission-protected directory outside the
-  project. Run `cargo reins verify --fresh` and retain the numbered report and logs.
-  The owner must independently approve and retain the SHA-256 of that report.
-  To reuse only that evidence, run `cargo reins verify --reuse-proof PATH_TO_REPORT_JSON
-  --proof-sha256 APPROVED_SHA256` in the same environment. Never let an agent
-  invent its own trusted digest. No CI reuse. A digest pins bytes, not identity.
-- Only a successful original Kani/Verus step with intact log and matching inputs,
-  selection, build environment, tools, workspace, CLI and offline dependency
-  resolution is reused. Missing resolution or a cache miss reruns proofs.
-  An invalid pin blocks acceptance. Tests, coverage, mutations and delivery always run.
-  Mutable ignored inputs, external build state, unknown changes or untrusted writers
-  require a fresh run. Report the source digest and every unverified assumption.
+Use the verified Release file and a symbol resolvable by LLVM tools or objdump. A matching direct reference fails the requested check. Missing or ambiguous symbols, undecodable instructions and unresolved transfers can return `unknown` (exit 2). An absent reference only describes this symbol. Branch, division, vector, zeroing and formatting counts are clues for profiling.
+
+To make the bounds check part of acceptance, define `[[hotspot]]` with `bin` and `symbol` in `reins-acceptance.toml`. Add `forbid = ["overflow", "allocation", "reallocation"]` for extra requirements. Review the baseline change. The [Sculta report](benchmarks.md) includes two inconclusive inspections.
+
+## Toolchains and proof reuse
+
+`cargo reins setup` previews the selected tools, install commands and disk requirements. Use `--level L0` for the minimal profile and `--codegen` to request LLVM tools. Review the plan before `--apply`. Configure WSL separately. For Verus, supply a reviewed `--verus PATH_TO_CARGO_VERUS` with matching Rust, vstd and solver versions. Setup does not download Verus.
+
+`cargo reins setup --rust 1.100.1 --run doctor` selects an installed profile for one child process without changing your default compiler. Set `CARGO_NET_OFFLINE=true` only when required dependencies and toolchains are already available.
+
+Fresh proofs are the default. For local reuse, set `REINS_RECEIPTS` to an existing, access-controlled directory outside the project. Run `cargo reins verify --fresh`. Retain the numbered `report.json` and its logs. Have the owner independently approve its SHA-256 before running the following command.
+
+```sh
+cargo reins verify --reuse-proof PATH_TO_REPORT_JSON --proof-sha256 APPROVED_SHA256
+```
+
+An invalid digest blocks acceptance. Reuse requires original successful Kani or Verus steps, intact logs and matching inputs, packages, tools, workspace, build environment, CLI and offline dependency resolution. A cache miss reruns the proofs. Tests, coverage, mutation testing and delivery still run. CI never reuses proofs. Choose a fresh run when external state or ignored inputs could have changed.

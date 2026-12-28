@@ -1,29 +1,17 @@
-# 0.3.1 热点测速与兼容性
+# 0.3.1 performance and compatibility
 
-在同一台 Intel Core Ultra 7 270K Plus 上，对照 v0.3.0 与本次优化内核。两版均用默认 Release 配置，单线程，无额外 CPU 特化。WSL x86-64 使用 Rust 1.101.0，Windows x86-64 MSVC 使用 1.100.1。每个平台跑五对，每个程序内部取 11 轮中位数。下表为各对吞吐量相对变化的中位数。
+[简体中文](performance-0.3.1.zh-CN.md)
 
-| 测试场景 | WSL | Windows |
+These historical results compare v0.3.1 with v0.3.0 on one Intel Core Ultra 7 270K Plus, single-threaded default Release on WSL x86-64 Rust 1.101.0 and Windows x86-64 MSVC 1.100.1. Each cell is the median of five paired throughput changes, each run taking the median of 11 rounds.
+
+| Workload | WSL | Windows |
 |---|---:|---:|
-| RLE 编码 | +22.6% | +18.3% |
-| JSON 日志编码 | +20.9% | +11.1% |
-| 高熵随机数据编码 | +806.4% | +443.2% |
-| 批量二分查找 4K | +57.8% | +72.9% |
-| 批量二分查找 64K | +45.7% | +76.3% |
+| RLE encode | +22.6% | +18.3% |
+| JSON encode | +20.9% | +11.1% |
+| High entropy encode | +806.4% | +443.2% |
+| Lower bounds 4K | +57.8% | +72.9% |
+| Lower bounds 64K | +45.7% | +76.3% |
 
-编码输入各 2 MiB。查找每轮 250,000 次查询，复用已校验的排序表，不含一次性构造。Windows 组间波动较大，有一对 RLE 和 JSON 分别慢 3.7% 和 8.1%。WSL 五对中这两个场景均有提升。未修改的解码、Gather、CSR 七项对照，最差配对中位数为 WSL CSR 4K 的 −4.2%。没有对其他 CPU、端到端业务耗时或小批量性能做保证。
+The encoder uses a 1 KiB prefix cache and bounded windows on 2 MiB inputs. Four interleaved searches reuse sorted vectors, excluding construction from 250,000 queries. One Windows pair lost 3.7% on RLE and 8.1% on JSON. The worst unchanged control median was −4.2% on WSL CSR 4K. Public Release guards remain active. The 10,000 seeded compatibility cases had identical bytes. This is a sample comparison, separate from the decoding and lower-bound proofs.
 
-## 优化内容
-
-- 哈希槽额外缓存三字节前缀，使用 1 KiB 栈空间。前缀不等可提前排除碰撞，仍然更新候选位置。完整匹配和重叠复制由原有验证逻辑检查。长匹配先取等长窗口，内层以相对位置读取 8 字节，字面量写出函数内联。
-- 已排序数组上的查找同时推进四个独立区间，隐藏部分访存等待。结果按原顺序返回，重复值取最左位置。剩余不足四条走标量路径。没有新增线程。
-- 公开原语的 Release 检查保留。Verus 验证解码等价性和查找结果，编码后的字节一致性另作测试。使用 10,000 组固定种子数据对比 v0.3.0 与候选版本，逐条记录小端 64 位输出长度和编码结果。共 18,660,389 字节完全一致，SHA-256 为 `e636a144282045d3e5d69b0ebbccabc2992143c82a908fc05ad6f5bce649722d`。测试覆盖随机、重复、短尾和不同周期，无法据此推断所有输入的编码字节必然相同。
-
-## 如何复测
-
-在两个独立工作目录检出基线和待测版本，各自执行 `cargo build --release --locked --bin throughput_bench`。在同一机器串行运行各自的 `target/release/throughput_bench`（Windows 加 .exe），将完整输出保存成 UTF-8。在同一个日志目录按 `base-1.log` 和 `optimized-1.log` 命名，测至第 5 对。第 2、4 对先运行待测版本。
-
-```sh
-python3 tests/compare_throughput.py LOG_DIRECTORY --pairs 5 --max-drop-pct 5
-```
-
-脚本对每一对计算 100 × (新吞吐量 / 旧吞吐量 − 1)，输出中位数与范围。任一场景的中位数回退超过给定阈值会返回非零。这个工具用于同机复测，性能门槛不绑定共享 CI 主机。使用新库前请重测自己的工作负载和构造开销。
+Build each checkout with `cargo build --release --locked --bin throughput_bench`. Alternate the order of the two executables on each pair. Save UTF-8 output as base-1.log and optimized-1.log through pair five. Run `python3 tests/compare_throughput.py LOG_DIRECTORY --pairs 5 --max-drop-pct 5`. Measure your application and creation costs separately.

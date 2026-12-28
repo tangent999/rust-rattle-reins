@@ -28,6 +28,7 @@ struct PubFnRecord {
     owner_type: Option<String>,
     /// Whether the function carries a `requires` / `ensures` / `modifies` contract attribute.
     has_contract: bool,
+    clauses: String,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +37,7 @@ struct KaniHarnessRecord {
     harness_name: String,
     /// `Some(target)` for `#[kani::proof_for_contract(target)]`, `None` for `#[kani::proof]`.
     contract_target: Option<String>,
+    domain: String,
 }
 
 impl KaniHarnessRecord {
@@ -48,6 +50,18 @@ impl KaniHarnessRecord {
             None => format!("{}::proof::{}", self.crate_name, self.harness_name),
         }
     }
+}
+
+fn contract_text(sig: &syn::Signature, attrs: &[Attribute]) -> String {
+    let clauses = attrs.iter().filter(|a| {
+        a.path().segments.last().is_some_and(|s| {
+            matches!(
+                s.ident.to_string().as_str(),
+                "requires" | "ensures" | "modifies" | "cfg_attr" | "cfg"
+            )
+        })
+    });
+    quote::quote!(#sig #(#clauses)*).to_string()
 }
 
 struct PubFnCollector<'a> {
@@ -98,6 +112,7 @@ impl<'ast> Visit<'ast> for PubFnCollector<'_> {
                 bare_name: name,
                 owner_type: None,
                 has_contract: has_contract_attribute(&node.attrs),
+                clauses: contract_text(&node.sig, &node.attrs),
             });
         }
     }
@@ -120,6 +135,7 @@ impl<'ast> Visit<'ast> for PubFnCollector<'_> {
                 bare_name,
                 owner_type: self.current_impl_type.clone(),
                 has_contract: has_contract_attribute(&node.attrs),
+                clauses: contract_text(&node.sig, &node.attrs),
             });
         }
     }
@@ -131,13 +147,14 @@ struct KaniHarnessCollector<'a> {
 }
 
 impl KaniHarnessCollector<'_> {
-    fn inspect_fn(&mut self, name: &str, attrs: &[Attribute]) {
+    fn inspect_fn(&mut self, name: &str, attrs: &[Attribute], body: &syn::Block) {
         for attr in attrs {
             if let Some(target_opt) = parse_kani_harness_attr(attr) {
                 self.harnesses.push(KaniHarnessRecord {
                     crate_name: String::from(self.crate_name),
                     harness_name: String::from(name),
                     contract_target: target_opt,
+                    domain: quote::quote!(#(#attrs)* #body).to_string(),
                 });
             }
         }
@@ -147,13 +164,13 @@ impl KaniHarnessCollector<'_> {
 impl<'ast> Visit<'ast> for KaniHarnessCollector<'_> {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let name = node.sig.ident.to_string();
-        self.inspect_fn(&name, &node.attrs);
+        self.inspect_fn(&name, &node.attrs, &node.block);
         visit::visit_item_fn(self, node);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
         let name = node.sig.ident.to_string();
-        self.inspect_fn(&name, &node.attrs);
+        self.inspect_fn(&name, &node.attrs, &node.block);
         visit::visit_impl_item_fn(self, node);
     }
 }
@@ -370,6 +387,66 @@ pub(crate) fn collect_kani_harnesses(ws: &WorkspaceInfo) -> Result<Vec<String>, 
     Ok(entries)
 }
 
+fn interfaces(
+    ws: &WorkspaceInfo,
+    cfg: &ReinsConfig,
+    member: &MemberInfo,
+) -> Result<Vec<PubFnRecord>, String> {
+    let src_files = collect_member_rs_files(&ws.root, member, false)?;
+    let mut pub_fns = Vec::new();
+
+    for path in &src_files {
+        let rel = normalize_rel_path(&ws.root, path).unwrap_or_else(|| path.display().to_string());
+        if cfg.is_spec_rs_file(&rel) {
+            continue;
+        }
+        let content = fs::read_to_string(path)
+            .map_err(|err| format!("Failed to read `{}`: {err}", path.display()))?;
+        let syntax = syn::parse_file(&content).map_err(|err| {
+            format!(
+                "Failed to parse `{}` for L2 contract audit: {err}",
+                path.display()
+            )
+        })?;
+        let mut collector = PubFnCollector {
+            rel_path: &rel,
+            current_impl_type: None,
+            skip_depth: 0,
+            pub_fns: Vec::new(),
+        };
+        collector.visit_file(&syntax);
+        pub_fns.extend(collector.pub_fns);
+    }
+
+    Ok(pub_fns)
+}
+
+pub(crate) fn contracts(
+    ws: &WorkspaceInfo,
+    cfg: &ReinsConfig,
+) -> Result<Vec<crate::specification::Contract>, String> {
+    let mut out = Vec::new();
+    for member in cfg.crates_for_l2_kani(ws) {
+        let interfaces = interfaces(ws, cfg, member)?;
+        for h in collect_member_kani_harnesses(&ws.root, member)? {
+            let Some(target) = &h.contract_target else {
+                continue;
+            };
+            for f in interfaces
+                .iter()
+                .filter(|f| target_matches_pub_fn(target, f))
+            {
+                out.push(crate::specification::Contract::new(
+                    h.lock_entry(),
+                    &f.clauses,
+                    &h.domain,
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Runs the static L2 contract & `#[kani::proof_for_contract]` coverage audit
 /// across all workspace members declared as `L2` or higher in `.reins.toml`.
 ///
@@ -391,33 +468,7 @@ pub(crate) fn run_l2_contract_coverage_audit(
     let mut failures = Vec::new();
 
     for member in &l2_members {
-        let src_files = collect_member_rs_files(&ws.root, member, false)?;
-        let mut pub_fns = Vec::new();
-
-        for path in &src_files {
-            let rel =
-                normalize_rel_path(&ws.root, path).unwrap_or_else(|| path.display().to_string());
-            if cfg.is_spec_rs_file(&rel) {
-                continue;
-            }
-            let content = fs::read_to_string(path)
-                .map_err(|err| format!("Failed to read `{}`: {err}", path.display()))?;
-            let syntax = syn::parse_file(&content).map_err(|err| {
-                format!(
-                    "Failed to parse `{}` for L2 contract audit: {err}",
-                    path.display()
-                )
-            })?;
-            let mut collector = PubFnCollector {
-                rel_path: &rel,
-                current_impl_type: None,
-                skip_depth: 0,
-                pub_fns: Vec::new(),
-            };
-            collector.visit_file(&syntax);
-            pub_fns.extend(collector.pub_fns);
-        }
-
+        let pub_fns = interfaces(ws, cfg, member)?;
         let harnesses = collect_member_kani_harnesses(&ws.root, member)?;
         let contract_targets: Vec<&str> = harnesses
             .iter()
@@ -605,7 +656,7 @@ pub(crate) fn run_kani_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Re
                 .count();
             if count == 0 || count < expected {
                 return Err(format!(
-                    "未完成 {pkg}: got {count} verified Kani harnesses, inventory {expected}"
+                    "incomplete {pkg}: got {count} verified Kani harnesses, inventory {expected}"
                 ));
             }
             println!("  OK (Kani package {pkg}: {count} verified)");
@@ -629,6 +680,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn contract_fingerprint_includes_requires_but_not_the_implementation() {
+        fn signature(code: &str) -> String {
+            let node = syn::parse_str::<ItemFn>(code).expect("valid item");
+            contract_text(&node.sig, &node.attrs)
+        }
+        let code = "#[reins::requires(n > 0)] pub fn f(n:u32)->u32{n}";
+        assert_ne!(signature(code), signature(&code.replace("> 0", "> 3")));
+        assert_eq!(
+            signature(code),
+            signature(&code.replace("{n}", "{n.saturating_add(1)}"))
+        );
+    }
+
+    #[test]
     fn matches_free_and_inherent_method_targets_with_generics() {
         let free_fn = PubFnRecord {
             file: String::from("src/fast.rs"),
@@ -637,6 +702,7 @@ mod tests {
             bare_name: String::from("encode_fast"),
             owner_type: None,
             has_contract: true,
+            clauses: String::new(),
         };
         assert!(target_matches_pub_fn("encode_fast", &free_fn));
         assert!(target_matches_pub_fn(
@@ -652,6 +718,7 @@ mod tests {
             bare_name: String::from("seal"),
             owner_type: Some(String::from("FrameBuilder")),
             has_contract: true,
+            clauses: String::new(),
         };
         assert!(target_matches_pub_fn("FrameBuilder::seal", &method));
         assert!(target_matches_pub_fn("FrameBuilder::<Open>::seal", &method));

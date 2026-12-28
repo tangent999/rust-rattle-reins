@@ -225,6 +225,7 @@ pub(crate) fn write_lockfile(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<Lo
     }
     out.push_str("]\n");
 
+    out.push_str(&crate::specification::lock_section(ws, cfg)?);
     let lock_path = ws.root.join(LOCK_FILE_NAME);
     fs::write(&lock_path, out)
         .map_err(|err| format!("Failed to write `{}`: {err}", lock_path.display()))?;

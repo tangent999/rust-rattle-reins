@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-trait Fields {
+pub(crate) trait Fields {
     fn field(&self, key: &str) -> &Value;
     fn slot(&mut self, key: &str) -> Result<&mut Value, String>;
 }
@@ -169,7 +169,7 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
     for gate in gates {
         let name = *gate;
         if linux(name) {
-            let out = wsl(root, name, None).map_err(|e| format!("未完成 WSL {name}: {e}"))?;
+            let out = wsl(root, name, None).map_err(|e| format!("incomplete WSL {name}: {e}"))?;
             *v.slot(name)? = json!(format!(
                 "WSL: {}",
                 if out.status.success() {
@@ -262,7 +262,7 @@ fn check_baseline(root: &Path, external: &Path) -> Result<(), String> {
         .starts_with(root.canonicalize().map_err(err)?)
         || hash(external)? != hash(&root.join("reins.lock"))?
     {
-        return Err("独立基线位于仓库内或内容不匹配，请人工审查 reins.lock 的变更".into());
+        return Err("External baseline inside project or mismatched. Review reins.lock.".into());
     }
     Ok(())
 }
@@ -312,7 +312,7 @@ fn gate_run(
             .collect::<Vec<_>>();
         if !missing.is_empty() {
             return Err(format!(
-                "未完成 缺少必需工具 {}，运行 cargo reins doctor 检查工具路径和 WSL",
+                "incomplete Missing tools {}. Run cargo reins doctor to check paths and WSL.",
                 missing.join(", ")
             ));
         }
@@ -328,7 +328,8 @@ fn gate_run(
             "→ {gate} [{}]",
             if linux(gate) { "WSL" } else { env::consts::OS }
         );
-        let out = child(ws, gate, files, opts, dir).map_err(|e| format!("未完成 {gate}: {e}"))?;
+        let out =
+            child(ws, gate, files, opts, dir).map_err(|e| format!("incomplete {gate}: {e}"))?;
         let log = format!(
             "{}\n{}",
             String::from_utf8_lossy(&out.stdout),
@@ -354,12 +355,13 @@ fn gate_run(
         };
         let missing = count == Some(0) || matches!(gate, "kani" | "verus") && count.is_none();
         let mut status = if out.status.success() && !missing {
-            "通过"
+            "passed"
         } else {
-            "不通过"
+            "failed"
         };
         if (out.status.success() && missing)
             || out.status.code().is_none()
+            || out.status.code() == Some(2) && !linux(gate)
             || !out.status.success()
                 && (report
                     .field("tools")
@@ -367,7 +369,8 @@ fn gate_run(
                     .as_str()
                     .is_some_and(|s| s.ends_with("unavailable"))
                     || [
-                        "未完成",
+                        "incomplete: missing",
+                        "incomplete WSL",
                         "not installed",
                         "not found on",
                         "No such file",
@@ -378,7 +381,7 @@ fn gate_run(
                     .iter()
                     .any(|word| log.contains(word)))
         {
-            status = "未完成";
+            status = "incomplete";
         }
         let details: Vec<_> = log
             .lines()
@@ -391,7 +394,7 @@ fn gate_run(
             })
             .collect();
         report.slot("steps")?.as_array_mut().ok_or("missing steps")?.push(json!({"name":gate,"platform":if linux(gate){"WSL/Linux"}else{env::consts::OS},"status":status,"exit":out.status.code(),"proof_count":count,"log":path,"summary":details}));
-        if status != "通过" {
+        if status != "passed" {
             return Err(format!(
                 "{status} {gate}: {}\n{}",
                 path.display(),
@@ -406,15 +409,15 @@ fn gate_run(
             ));
         }
         if inputs(&ws.root)? != *files {
-            return Err(format!("未完成 输入在 {gate} 期间变更"));
+            return Err(format!("incomplete Inputs changed during {gate}"));
         }
     }
     deliver(ws, dir, report)?;
     if let Some(base) = &opts.baseline {
-        check_baseline(&ws.root, base).map_err(|e| format!("未完成 {e}"))?;
+        check_baseline(&ws.root, base).map_err(|e| format!("incomplete {e}"))?;
     }
     if inputs(&ws.root)? != *files {
-        return Err("未完成 交付期间源码发生变化".into());
+        return Err("incomplete Inputs changed during delivery".into());
     }
     Ok(())
 }
@@ -472,14 +475,27 @@ fn deliver(ws: &WorkspaceInfo, dir: &Path, report: &mut Value) -> Result<(), Str
         }
     }
     if binaries.is_empty() && libs.is_empty() {
-        return Err("未完成 没有找到可交付的二进制或库".into());
+        return Err("incomplete No binary or library to deliver".into());
     }
     for (name, path) in binaries.iter().chain(libs.iter()) {
         let output = dir.join(path.file_name().ok_or("invalid artifact name")?);
         fs::copy(path, &output).map_err(err)?;
         *report.slot("artifacts")?.slot(name)? = json!({"path":output,"sha256":hash(&output)?});
     }
-    *report.slot("cases")? = crate::evidence::cases(&ws.root, dir, report.field("artifacts"))?;
+    if let Some(spec) = crate::specification::load(&ws.root.join(crate::specification::FILE))? {
+        let mut evidence = Vec::new();
+        let outcome = crate::evidence::cases(&spec, dir, report.field("artifacts"), &mut evidence);
+        *report.slot("cases")? = json!(evidence);
+        let rows = crate::specification::rows(&spec, report);
+        *report.slot("requirements")? = json!(rows);
+        outcome?;
+        if rows
+            .iter()
+            .any(|row| row.field("gaps").as_array().is_none_or(|g| !g.is_empty()))
+        {
+            return Err("incomplete: missing evidence for a declared requirement".into());
+        }
+    }
     validate_artifacts(report)
 }
 fn validate_artifacts(report: &Value) -> Result<(), String> {
@@ -490,24 +506,32 @@ fn validate_artifacts(report: &Value) -> Result<(), String> {
     {
         let path = Path::new(details.field("path").as_str().ok_or("invalid artifact")?);
         if !path.is_file() || *details.field("sha256") != hash(path)? {
-            return Err(format!("产物已改变或缺失: {name}"));
+            return Err(format!("Missing or changed artifact: {name}"));
         }
     }
     Ok(())
 }
 fn display(v: &Value, opts: &Options) {
     if opts.json {
-        println!("{v}");
+        crate::specification::print_json(v, opts);
         return;
     }
     let text = |key: &str| v.field(key).as_str().unwrap_or("—");
-    println!("Reins · {} · {}", text("status"), text("host"));
+    let label = |status: &str| match status {
+        "passed" => opts.tr("passed", "通过"),
+        "failed" => opts.tr("failed", "不通过"),
+        "diagnostic" => opts.tr("environment only", "环境诊断，不代表验收"),
+        _ => opts.tr("incomplete", "未完成"),
+    };
+    println!("Reins · {} · {}", label(text("status")), text("host"));
     println!(
-        "范围 {}   范围外 {}",
+        "{} {}   {} {}",
+        opts.tr("Scope", "范围"),
         v.field("packages"),
+        opts.tr("Excluded", "范围外"),
         v.field("excluded")
     );
-    println!("计划 {}", v.field("plan"));
+    println!("{} {}", opts.tr("Plan", "计划"), v.field("plan"));
     if opts.command == "doctor" {
         if let Some(tools) = v.field("tools").as_object() {
             for (name, tool) in tools {
@@ -521,7 +545,7 @@ fn display(v: &Value, opts: &Options) {
             let name = step.field("name").as_str().unwrap_or("?");
             println!(
                 "  {name:<14} {}  {}",
-                step.field("status").as_str().unwrap_or("?"),
+                label(step.field("status").as_str().unwrap_or("?")),
                 step.field("platform").as_str().unwrap_or("?")
             );
             if let Some(items) = step.field("summary").as_array() {
@@ -535,14 +559,16 @@ fn display(v: &Value, opts: &Options) {
             }
         }
     }
+    crate::specification::display(v, opts);
     if let Some(reason) = v.field("reason").as_str() {
         println!("{reason}");
     }
-    if text("status") == "通过" {
+    if text("status") == "passed" {
         if let Some(artifacts) = v.field("artifacts").as_object() {
             for (name, artifact) in artifacts {
                 println!(
-                    "交付 {name}  {}",
+                    "{} {name}  {}",
+                    opts.tr("Artifact", "交付"),
                     artifact.field("path").as_str().unwrap_or("?")
                 );
             }
@@ -550,7 +576,8 @@ fn display(v: &Value, opts: &Options) {
         if let Some(cases) = v.field("cases").as_array() {
             for case in cases {
                 println!(
-                    "已核对 {}",
+                    "{} {}",
+                    opts.tr("Checked", "已核对"),
                     case.field("requirement")
                         .as_str()
                         .or_else(|| case.field("function").as_str())
@@ -560,11 +587,18 @@ fn display(v: &Value, opts: &Options) {
         }
     }
     println!(
-        "证据 {} · 基线 {} · 未隔离本机权限",
+        "{} {} · {} {} · {}",
+        opts.tr("Evidence", "证据"),
         text("directory"),
-        text("baseline")
+        opts.tr("Baseline", "基线"),
+        text("baseline"),
+        opts.tr("Local permissions not isolated", "未隔离本机权限")
     );
-    if let Some(notes) = v.field("scope_notes").as_array() {
+    if opts.zh {
+        println!(
+            "不覆盖外部依赖内部行为。Kani 仅证明各验证入口的输入域。Verus 依赖规格和可信原语，宏体未做常规变异测试。"
+        );
+    } else if let Some(notes) = v.field("scope_notes").as_array() {
         for note in notes.iter().filter_map(Value::as_str) {
             println!("  {note}");
         }
@@ -588,9 +622,17 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
     let success = base.join("success.json");
     if opts.command == "report" {
         let mut data: Value = serde_json::from_slice(
-            &fs::read(latest).map_err(|e| format!("未完成 无本地验收报告: {e}"))?,
+            &fs::read(latest).map_err(|e| format!("incomplete No local receipt: {e}"))?,
         )
         .map_err(err)?;
+        if data.field("schema") == 1 {
+            let label = match data.field("status").as_str() {
+                Some("通过") => "passed",
+                Some("不通过") => "failed",
+                _ => "incomplete",
+            };
+            *data.slot("status")? = json!(label);
+        }
         *data.slot("last_success")? = if success.exists() {
             serde_json::from_slice::<Value>(&fs::read(success).map_err(err)?)
                 .map_err(err)?
@@ -600,11 +642,15 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
             Value::Null
         };
         if !opts.json {
-            println!("上一次通过 {}", data.field("last_success"));
+            println!(
+                "{} {}",
+                opts.tr("Previous success", "上一次通过"),
+                data.field("last_success")
+            );
         }
         let state = validate_artifacts(&data).and_then(|()| {
             if *data.field("tool_sha256") != hash(&env::current_exe().map_err(err)?)? {
-                return Err("验收工具已变化，请重验".into());
+                return Err("Tool changed. Verify again.".into());
             }
             if let Some(path) = data.field("baseline_path").as_str() {
                 check_baseline(&ws.root, Path::new(path))?;
@@ -612,34 +658,34 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
             if let Some(path) = &opts.baseline {
                 check_baseline(&ws.root, path)?;
             }
-            if data.field("status") == "通过" {
+            if data.field("status") == "passed" {
                 let gates = data
                     .field("plan")
                     .as_array()
-                    .ok_or("验收计划缺失")?
+                    .ok_or("Missing plan")?
                     .iter()
-                    .map(|v| v.as_str().ok_or("验收计划无效"))
+                    .map(|v| v.as_str().ok_or("Invalid plan"))
                     .collect::<Result<Vec<_>, _>>()?;
                 if *data.field("build_env_sha256") != build_environment()?
                     || *data.field("tools") != tools(&ws.root, &gates)?
                 {
-                    return Err("构建参数或工具版本已变化，请重验".into());
+                    return Err("Build settings or tool versions changed. Verify again.".into());
                 }
             }
             if *data.field("input") != fingerprint(&inputs(&ws.root)?)? {
-                return Err("输入已变化，请重验".into());
+                return Err("Inputs changed. Verify again.".into());
             }
             Ok(())
         });
         if let Err(e) = state {
-            *data.slot("status")? = json!("未完成");
+            *data.slot("status")? = json!("incomplete");
             *data.slot("reason")? = json!(e);
         }
         display(&data, opts);
         return match data.field("status").as_str() {
-            Some("通过") => Ok(()),
-            Some("不通过") => Err("最近验收不通过".into()),
-            _ => Err("未完成，请重新验收".into()),
+            Some("passed") => Ok(()),
+            Some("failed") => Err("The latest acceptance failed".into()),
+            _ => Err("incomplete: verify again".into()),
         };
     }
     let cfg = ReinsConfig::load(ws)?;
@@ -656,25 +702,27 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
         .to_string();
     let dir = base.join(id);
     let mut data = json!({
-        "schema": 1, "version": crate::VERSION, "host": format!("{}-{}",env::consts::ARCH,env::consts::OS),
+        "schema": 2, "version": crate::VERSION, "host": format!("{}-{}",env::consts::ARCH,env::consts::OS),
         "packages": packages, "excluded": excluded, "plan": gates,
-        "tools": tools(&ws.root,&gates)?, "steps": [], "status": "未完成",
+        "tools": tools(&ws.root,&gates)?, "steps": [], "status": "incomplete",
         "artifacts": {}, "cases": [], "baseline":opts.baseline.as_ref().map_or("project",|_|"external lock"),
         "isolated":false, "profile":"release", "features":"Cargo defaults",
         "build_env_sha256":build_environment()?,
         "tool_sha256":hash(&env::current_exe().map_err(err)?)?,
         "proof_cache":"disabled; fresh run",
-        "scope_notes": ["不覆盖外部依赖内部行为", "Kani 只证明各个 harness 定义的输入域",
-                        "Verus 结论以规格和可信原语为前提，宏体不参与常规变异测试"]
+        "scope_notes": ["External dependency behavior is outside scope.", "Kani covers only the domain of each harness.",
+                        "Verus assumes the specs and trusted primitives. Ordinary mutations exclude macro bodies."]
     });
     if opts.command == "doctor" {
-        *data.slot("status")? = json!("环境诊断，不代表验收");
+        *data.slot("status")? = json!("diagnostic");
         display(&data, opts);
         if data.field("tools").as_object().is_some_and(|t| {
             t.values()
                 .any(|v| v.as_str().is_some_and(|s| s.ends_with("unavailable")))
         }) {
-            return Err("未完成 工具缺失，请检查工具路径或 WSL 安装".into());
+            return Err(
+                "incomplete Missing tools. Check the tool paths or WSL installation.".into(),
+            );
         }
         return Ok(());
     }
@@ -688,15 +736,16 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
             serde_json::to_vec_pretty(&files).map_err(err)?,
         )
         .map_err(err)?;
+        crate::specification::prepare(ws, &cfg, &mut data)?;
         gate_run(ws, opts, &dir, &files, &mut data)
     });
     match &result {
-        Ok(()) => *data.slot("status")? = json!("通过"),
+        Ok(()) => *data.slot("status")? = json!("passed"),
         Err(e) => {
-            *data.slot("status")? = json!(if e.starts_with("未完成") {
-                "未完成"
+            *data.slot("status")? = json!(if e.starts_with("incomplete") {
+                "incomplete"
             } else {
-                "不通过"
+                "failed"
             });
             *data.slot("reason")? = json!(e);
         }

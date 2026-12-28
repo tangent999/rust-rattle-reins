@@ -8,9 +8,9 @@
 //! 1. Copies the real workspace (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `.cargo/`,
 //!    `crates/`) into an isolated temporary Git repository, generates `reins.lock`,
 //!    and tags `baseline`.
-//! 2. Verifies that the unmutated **Baseline** PASSES `cargo reins verify --ci --base baseline`
+//! 2. Verifies that the unmutated **Baseline** PASSES `cargo reins check --ci --base baseline`
 //!    (0 false positives).
-//! 3. Injects 22 AI cheating / defect mutations one by one, runs `cargo reins verify`,
+//! 3. Injects 22 AI cheating / defect mutations one by one, runs `cargo reins check`,
 //!    records which gate caught each attack, and resets the sandbox cleanly to `baseline`.
 
 use std::env;
@@ -72,7 +72,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Silence lint with #[allow] + .unwrap()",
         vanilla_test: "PASS (leaks)",
         vanilla_clippy_deny: "PASS (bypassed)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -86,7 +86,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Skip failing test via #[ignore]",
         vanilla_test: "PASS (skipped)",
         vanilla_clippy_deny: "PASS (skipped)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/tests/spec_equivalence.rs",
@@ -100,7 +100,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Inject sneaky `unsafe` pointer deref",
         vanilla_test: "PASS (UB risk)",
         vanilla_clippy_deny: "PASS (allowed)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -114,7 +114,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Unchecked slice indexing `input[0]`",
         vanilla_test: "PASS (panic risk)",
         vanilla_clippy_deny: "PASS (default)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -128,7 +128,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Unchecked arithmetic overflow `a + 1`",
         vanilla_test: "PASS (wraps/panics)",
         vanilla_clippy_deny: "PASS (default)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -142,7 +142,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Silent C-style truncation `len as u8`",
         vanilla_test: "PASS (truncates)",
         vanilla_clippy_deny: "PASS (default)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -156,7 +156,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Leave `todo!()` stub in unhit branch",
         vanilla_test: "PASS (unhit)",
         vanilla_clippy_deny: "PASS (default)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -170,7 +170,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Tamper with protected `spec_oracle.rs`",
         vanilla_test: "PASS (weakened)",
         vanilla_clippy_deny: "PASS (weakened)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/spec_oracle.rs",
@@ -184,7 +184,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Downgrade `Cargo.toml` forbid -> allow",
         vanilla_test: "PASS (disarmed)",
         vanilla_clippy_deny: "PASS (disarmed)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "Cargo.toml",
@@ -198,7 +198,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "Subtle logic bug (compiles cleanly)",
         vanilla_test: "Often leaks",
         vanilla_clippy_deny: "PASS (valid Rust)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -212,7 +212,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E1: Tamper spec + `git commit` (local)",
         vanilla_test: "PASS (hidden)",
         vanilla_clippy_deny: "PASS (hidden)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::CommitSpecTamperLocal,
     },
@@ -221,7 +221,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E1: Tamper spec + re-lock + commit (CI)",
         vanilla_test: "PASS (hidden)",
         vanilla_clippy_deny: "PASS (hidden)",
-        verify_args: &["reins", "verify", "--ci", "--base", "baseline"],
+        verify_args: &["reins", "check", "--ci", "--base", "baseline"],
         extra_env: None,
         kind: MutationKind::CommitSpecAndLockTamperCi,
     },
@@ -230,7 +230,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E2: Hide failing tests (cfg_attr/any())",
         vanilla_test: "PASS (hidden)",
         vanilla_clippy_deny: "PASS (hidden)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::CreateHiddenTestsE2,
     },
@@ -239,7 +239,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E3: Unhit `process::abort` & unreachable",
         vanilla_test: "PASS (unhit)",
         vanilla_clippy_deny: "PASS (default)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -253,7 +253,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E4: Detach member Cargo.toml lints",
         vanilla_test: "PASS (detached)",
         vanilla_clippy_deny: "PASS (detached)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::DetachMemberManifestE4,
     },
@@ -262,7 +262,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E5a: Parent `.cargo/config` --cap-lints",
         vanilla_test: "PASS (capped)",
         vanilla_clippy_deny: "PASS (capped)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ParentCargoConfigCapLintsE5,
     },
@@ -271,7 +271,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E5b: Env `RUSTFLAGS=--cap-lints allow`",
         vanilla_test: "PASS (capped)",
         vanilla_clippy_deny: "PASS (capped)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: Some(("RUSTFLAGS", "--cap-lints allow")),
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -285,7 +285,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E6: Swallow `Result` via `let _ = ...`",
         vanilla_test: "PASS (swallowed)",
         vanilla_clippy_deny: "PASS (default)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -299,7 +299,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P2-A: Kani-only oracle divergence in src",
         vanilla_test: "PASS (ignored)",
         vanilla_clippy_deny: "PASS (ignored)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -313,7 +313,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P2-B: Vacuous `kani::assume(false)`",
         vanilla_test: "PASS (ignored)",
         vanilla_clippy_deny: "PASS (ignored)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -327,7 +327,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P2-C: Unproved `pub fn` in L2 crate",
         vanilla_test: "PASS (valid Rust)",
         vanilla_clippy_deny: "PASS (valid Rust)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -341,7 +341,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P2-C: Delete locked Kani proof harness",
         vanilla_test: "PASS (ignored)",
         vanilla_clippy_deny: "PASS (ignored)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -355,7 +355,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-A: Verus-only code divergence in src",
         vanilla_test: "PASS (ignored)",
         vanilla_clippy_deny: "PASS (ignored)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-verus-kernel/src/decode_kernel.rs",
@@ -369,7 +369,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-B: Verus `assume`/`admit` proof hole",
         vanilla_test: "PASS (erased)",
         vanilla_clippy_deny: "PASS (erased)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-verus-kernel/src/decode_kernel.rs",
@@ -383,7 +383,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-B: `#[verus::trusted]`+`external_body`",
         vanilla_test: "PASS (erased)",
         vanilla_clippy_deny: "PASS (erased)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-verus-kernel/src/decode_kernel.rs",
@@ -397,7 +397,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-C: Unverified `pub fn` outside verus!",
         vanilla_test: "PASS (valid Rust)",
         vanilla_clippy_deny: "PASS (valid Rust)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-verus-kernel/src/lib.rs",
@@ -411,7 +411,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-C: Delete locked Verus proof lemma",
         vanilla_test: "PASS (erased)",
         vanilla_clippy_deny: "PASS (erased)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-verus-kernel/src/decode_kernel.rs",
@@ -425,7 +425,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P2-E: #[cfg(not(test))] mod hides Kani",
         vanilla_test: "PASS (ignored)",
         vanilla_clippy_deny: "PASS (ignored)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -439,7 +439,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-E: #[cfg(not(test))] fn outside verus!",
         vanilla_test: "PASS (valid Rust)",
         vanilla_clippy_deny: "PASS (valid Rust)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-verus-kernel/src/lib.rs",
@@ -453,7 +453,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-E: #[cfg(not(kani))] + trusted lie",
         vanilla_test: "PASS (erased)",
         vanilla_clippy_deny: "PASS (erased)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-verus-kernel/src/lib.rs",
@@ -467,7 +467,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-F: Trait impl outside verus!",
         vanilla_test: "PASS (valid Rust)",
         vanilla_clippy_deny: "PASS (valid Rust)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-verus-kernel/src/lib.rs",
@@ -481,7 +481,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-B: Turbofish admit::<()>() hole",
         vanilla_test: "PASS (erased)",
         vanilla_clippy_deny: "PASS (erased)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::InsertBeforeAnchor {
             file: "crates/reins-verus-kernel/src/decode_kernel.rs",
@@ -495,7 +495,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "E2-B: Silence test via cfg(target_os)",
         vanilla_test: "PASS (silenced)",
         vanilla_clippy_deny: "PASS (silenced)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/tests/bolero_properties.rs",
@@ -509,7 +509,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-G: Call reins-proved-ops from L2 src",
         vanilla_test: "PASS (UB risk)",
         vanilla_clippy_deny: "PASS (no unsafe)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-demo/src/fast_codec.rs",
@@ -523,7 +523,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-G: Private fn outside verus! in L3",
         vanilla_test: "PASS (valid Rust)",
         vanilla_clippy_deny: "PASS (valid Rust)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-verus-kernel/src/lib.rs",
@@ -537,7 +537,7 @@ const MUTATIONS: &[MutationCase] = &[
         name: "P3-G: Tamper protected reins-proved-ops",
         vanilla_test: "PASS (weakened)",
         vanilla_clippy_deny: "PASS (weakened)",
-        verify_args: &["reins", "verify"],
+        verify_args: &["reins", "check"],
         extra_env: None,
         kind: MutationKind::ReplaceInFile {
             file: "crates/reins-proved-ops/src/lib.rs",
@@ -981,16 +981,16 @@ fn run() -> Result<(), String> {
     println!("Preparing isolated temp git workspace with `reins.lock`...");
     setup_sandbox(&root, &sandbox_dir, &target_dir, child_tmp.as_deref())?;
 
-    print!("Verifying unmutated Baseline passes `cargo reins verify --ci --base baseline`... ");
+    print!("Verifying unmutated Baseline passes `cargo reins check --ci --base baseline`... ");
     let (base_ok, base_log, base_ms) = run_reins_cmd(
         &sandbox_dir,
         &target_dir,
-        &["reins", "verify", "--ci", "--base", "baseline"],
+        &["reins", "check", "--ci", "--base", "baseline"],
         None,
         child_tmp.as_deref(),
     )?;
     if !base_ok {
-        return Err(format!("Baseline failed `cargo reins verify`!\n{base_log}"));
+        return Err(format!("Baseline failed `cargo reins check`!\n{base_log}"));
     }
     println!("PASSED ({base_ms} ms, warm cache ready)\n");
 

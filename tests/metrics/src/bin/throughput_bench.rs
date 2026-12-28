@@ -286,7 +286,7 @@ fn run() -> Result<(), String> {
         "============================================================================================================"
     );
     println!(
-        "  METRIC 2: MULTI-ROUND RELEASE THROUGHPUT ({ROUNDS} ROUNDS, MEDIAN) & L3+ PROVED ZERO-CHECK BENCHMARK"
+        "  METRIC 2: MULTI-ROUND RELEASE THROUGHPUT ({ROUNDS} ROUNDS, MEDIAN) & L3+ GUARDED PRIMITIVES BENCHMARK"
     );
     println!(
         "============================================================================================================"
@@ -326,7 +326,7 @@ fn run() -> Result<(), String> {
         "Ratio",
         "L2 Fast",
         "L3 Verus",
-        "L3+ ZeroChk",
+        "L3+ Guarded",
         "L3+ [min..max]",
         "L3+/L3",
         "L3+/L2"
@@ -396,7 +396,7 @@ fn run() -> Result<(), String> {
         "Oracle",
         "L2 Fast",
         "L3 Verus",
-        "L3+ ZeroChk",
+        "L3+ Guarded",
         "L3+ [min..max]",
         "L3+/L3",
         "L3+/Orac"
@@ -454,7 +454,7 @@ fn run() -> Result<(), String> {
     );
     println!(
         "{:<30} | {:>12} | {:>12} | {:>12} | {:>19} | {:>8} | {:>8}",
-        "Workload", "L0 Safe", "L3 Checked", "L3+ ZeroChk", "L3+ [min..max]", "L3+/L3", "L3+/L0"
+        "Workload", "L0 Safe", "L3 Checked", "L3+ Guarded", "L3+ [min..max]", "L3+/L3", "L3+/L0"
     );
     println!(
         "{:-<30}-+-{:-<12}-+-{:-<12}-+-{:-<12}-+-{:-<19}-+-{:-<8}-+-{:-<8}",
@@ -517,7 +517,7 @@ fn run() -> Result<(), String> {
     );
     println!(
         "{:<30} | {:>12} | {:>12} | {:>12} | {:>19} | {:>8} | {:>8}",
-        "Workload", "L0 Safe", "L3 Checked", "L3+ ZeroChk", "L3+ [min..max]", "L3+/L3", "L3+/L0"
+        "Workload", "L0 Safe", "L3 Checked", "L3+ Guarded", "L3+ [min..max]", "L3+/L3", "L3+/L0"
     );
     println!(
         "{:-<30}-+-{:-<12}-+-{:-<12}-+-{:-<12}-+-{:-<19}-+-{:-<8}-+-{:-<8}",
@@ -620,10 +620,10 @@ fn run() -> Result<(), String> {
         "L0 Safe",
         "L3 Branch",
         "L3 cmovChk",
-        "L3+ cmovZC",
+        "L3+ cmovOps",
         "L3+ [min..max]",
-        "ZC/cChk",
-        "ZC/L0"
+        "Ops/cChk",
+        "Ops/L0"
     );
     println!(
         "{:-<28}-+-{:-<10}-+-{:-<10}-+-{:-<11}-+-{:-<11}-+-{:-<17}-+-{:-<7}-+-{:-<7}",

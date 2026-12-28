@@ -1,5 +1,10 @@
 # `cargo-reins`
 
+> **Local acceptance (current branch)** — See [the delivery workflow](../../skills/rust-rattle-reins/references/local-delivery.md) and [Chinese guide](../../docs/local.zh-CN.md).
+> Use **cargo reins check** during development and **cargo reins verify** for actual tiered verification, Release tests and delivery.
+> Earlier v0.2.2 measurements and zero-check descriptions below are historical. Public memory preconditions now remain active in Release.
+> Independent baseline comparison does not isolate same-user permissions.
+
 **Cross-platform AI governance & tiered assurance supervisor for Rust (`cargo reins init` / `lock` / `verify` / `audit` / `coverage` / `mutants` / `kani` / `verus`).**
 
 Part of [`rust-rattle-reins`](https://github.com/tangent999/rust-rattle-reins), inspired by Anthropic's [Rattle](https://github.com/anthropics/rattle) (Apache-2.0).
@@ -55,7 +60,7 @@ cargo reins verus         # Windows / macOS / Linux (L3 Verus crates)
   7. **L1** `cargo reins coverage` (`cargo-llvm-cov`) & `cargo reins mutants` (`cargo-mutants`)
   8. **L2** `cargo reins kani` (`cargo kani -Z function-contracts`) & **L3/L3+** `cargo reins verus` (`cargo verus verify -- --no-cheating`) & optional `--miri`
 
-> **Trust Anchor**: Local `cargo reins verify` provides fast feedback, while **protected CI (`cargo reins verify --ci --base origin/main`) + `.github/CODEOWNERS`** enforces tampering resistance. See [`THREAT_MODEL.md`](https://github.com/tangent999/rust-rattle-reins/blob/main/THREAT_MODEL.md).
+> **Trust Anchor**: Local `cargo reins check` provides fast feedback, while **protected CI (`cargo reins check --ci --base origin/main`) + `.github/CODEOWNERS`** enforces tampering resistance. See [`THREAT_MODEL.md`](https://github.com/tangent999/rust-rattle-reins/blob/main/THREAT_MODEL.md).
 
 ## License
 

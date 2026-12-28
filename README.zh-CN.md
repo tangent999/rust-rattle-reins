@@ -1,5 +1,7 @@
 # rust-rattle-reins
 
+> **当前分支请先读[本地验收指南](docs/local.zh-CN.md)**。日常开发用 cargo reins check，完整验收用 cargo reins verify，查看结果用 cargo reins report。支持局部包接入，无需远程 CI。下文 v0.2.2 的性能与零检查描述是历史数据。公开原语在 Release 下也保留安全检查，不保证检查全部消除。
+
 [English README](README.md) | [威胁模型 (THREAT_MODEL.md)](THREAT_MODEL.md)
 
 **面向 AI 生成 Rust 代码的分级保障框架（L0–L3）与 CI 信任锚点——将 Anthropic [Rattle](https://github.com/anthropics/rattle) 的工程方法论引入标准、跨平台的 Cargo / Rust 生态。**

@@ -127,7 +127,7 @@ fn wsl(root: &Path, gate: &str, inputs: Option<&Inputs>) -> Result<Output, Strin
             .join("System32/wsl.exe"),
     );
     cmd.current_dir(root)
-        .args(["--exec", "python3"])
+        .args(["--exec", "python3", "-I"])
         .arg(format!(
             "target/reins/bridge-{}-{gate}/wsl.py",
             std::process::id()
@@ -169,7 +169,7 @@ fn tools(root: &Path, gates: &[&str]) -> Result<Value, String> {
     for gate in gates {
         let name = *gate;
         if linux(name) {
-            let out = wsl(root, name, None)?;
+            let out = wsl(root, name, None).map_err(|e| format!("未完成 WSL {name}: {e}"))?;
             *v.slot(name)? = json!(format!(
                 "WSL: {}",
                 if out.status.success() {
@@ -221,7 +221,7 @@ fn child(
     cmd.output().map_err(err)
 }
 
-fn proof_count(gate: &str, log: &str) -> Option<usize> {
+pub(crate) fn proof_count(gate: &str, log: &str) -> Option<usize> {
     match gate {
         "kani" => log
             .lines()
@@ -259,10 +259,26 @@ fn gate_run(
         return Err("Formal verification forbids scope or baseline overrides".into());
     }
     if let Some(base) = &opts.baseline
-        && (base.canonicalize().map_err(err)?.starts_with(&ws.root)
+        && (base
+            .canonicalize()
+            .map_err(err)?
+            .starts_with(ws.root.canonicalize().map_err(err)?)
             || hash(base)? != hash(&ws.root.join("reins.lock"))?)
     {
         return Err("Independent baseline missing, inside workspace or changed".into());
+    }
+    if let Some(tools) = report.field("tools").as_object() {
+        let missing = tools
+            .iter()
+            .filter(|(_, v)| v.as_str().is_some_and(|s| s.ends_with("unavailable")))
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(format!(
+                "未完成 缺少必需工具 {}，运行 cargo reins doctor 检查工具路径和 WSL",
+                missing.join(", ")
+            ));
+        }
     }
     let gates = report
         .field("plan")
@@ -283,7 +299,22 @@ fn gate_run(
         );
         let path = dir.join(format!("{gate}.log"));
         fs::write(&path, &log).map_err(err)?;
-        let count = proof_count(gate, &log);
+        let count = if gate == "verus" {
+            log.lines()
+                .filter_map(|line| {
+                    line.split_once("OK (Verus package ")?
+                        .1
+                        .split_once(": ")?
+                        .1
+                        .split_once(" verified")?
+                        .0
+                        .parse::<usize>()
+                        .ok()
+                })
+                .try_fold(0usize, usize::checked_add)
+        } else {
+            proof_count(gate, &log)
+        };
         let missing = count == Some(0) || matches!(gate, "kani" | "verus") && count.is_none();
         let mut status = if out.status.success() && !missing {
             "通过"
@@ -299,6 +330,7 @@ fn gate_run(
                     .as_str()
                     .is_some_and(|s| s.ends_with("unavailable"))
                     || [
+                        "未完成",
                         "not installed",
                         "not found on",
                         "No such file",
@@ -363,8 +395,32 @@ fn deliver(ws: &WorkspaceInfo, dir: &Path, report: &mut Value) -> Result<(), Str
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
     let mut binaries = BTreeMap::new();
+    let mut libs = BTreeMap::new();
     for line in out.stdout.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let v: Value = serde_json::from_slice(line).map_err(err)?;
+        if let Some(paths) = v.field("filenames").as_array()
+            && let Some(src) = v.field("manifest_path").as_str()
+            && let Some(member) = ws
+                .members
+                .iter()
+                .find(|m| m.manifest_path == Path::new(src))
+        {
+            for path in paths.iter().filter_map(Value::as_str).map(Path::new) {
+                if path
+                    .extension()
+                    .is_some_and(|e| e == "rlib" || e == "dll" || e == "so" || e == "dylib")
+                {
+                    libs.insert(
+                        format!(
+                            "{}:{}",
+                            member.name,
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ),
+                        path.to_owned(),
+                    );
+                }
+            }
+        }
         if let (Some(path), Some(name)) = (
             v.field("executable").as_str(),
             v.field("target").field("name").as_str(),
@@ -375,7 +431,10 @@ fn deliver(ws: &WorkspaceInfo, dir: &Path, report: &mut Value) -> Result<(), Str
             return Err(format!("Ambiguous binary: {name}"));
         }
     }
-    for (name, path) in &binaries {
+    if binaries.is_empty() && libs.is_empty() {
+        return Err("未完成 没有找到可交付的二进制或库".into());
+    }
+    for (name, path) in binaries.iter().chain(libs.iter()) {
         let output = dir.join(path.file_name().ok_or("invalid artifact name")?);
         fs::copy(path, &output).map_err(err)?;
         *report.slot("artifacts")?.slot(name)? = json!({"path":output,"sha256":hash(&output)?});
@@ -401,40 +460,90 @@ fn display(v: &Value, opts: &Options) {
         println!("{v}");
         return;
     }
+    let text = |key: &str| v.field(key).as_str().unwrap_or("—");
+    println!("Reins · {} · {}", text("status"), text("host"));
     println!(
-        "Reins · {} · {}\n验收范围 {}   范围外 {}\n计划 {}\n工具 {}",
-        v.field("status"),
-        v.field("host"),
+        "范围 {}   范围外 {}",
         v.field("packages"),
-        v.field("excluded"),
-        v.field("plan"),
-        v.field("tools")
+        v.field("excluded")
     );
+    println!("计划 {}", v.field("plan"));
+    if opts.command == "doctor" {
+        if let Some(tools) = v.field("tools").as_object() {
+            for (name, tool) in tools {
+                println!("  {name:<12} {}", tool.as_str().unwrap_or("—"));
+            }
+        }
+        return;
+    }
     if let Some(steps) = v.field("steps").as_array() {
         for step in steps {
+            let name = step.field("name").as_str().unwrap_or("?");
             println!(
-                "{} {} [{}] {}",
-                step.field("name"),
-                step.field("status"),
-                step.field("platform"),
-                step.field("summary")
+                "  {name:<14} {}  {}",
+                step.field("status").as_str().unwrap_or("?"),
+                step.field("platform").as_str().unwrap_or("?")
             );
+            if let Some(items) = step.field("summary").as_array() {
+                for item in items.iter().filter_map(Value::as_str).filter(|line| {
+                    line.contains("package ")
+                        || line.contains("lines ")
+                        || line.contains("Summary (")
+                }) {
+                    println!("    {}", item.trim());
+                }
+            }
         }
     }
     if let Some(reason) = v.field("reason").as_str() {
         println!("{reason}");
     }
+    if text("status") == "通过" {
+        if let Some(artifacts) = v.field("artifacts").as_object() {
+            for (name, artifact) in artifacts {
+                println!(
+                    "交付 {name}  {}",
+                    artifact.field("path").as_str().unwrap_or("?")
+                );
+            }
+        }
+        if let Some(cases) = v.field("cases").as_array() {
+            for case in cases {
+                println!(
+                    "已核对 {}",
+                    case.field("requirement")
+                        .as_str()
+                        .or_else(|| case.field("function").as_str())
+                        .unwrap_or("?")
+                );
+            }
+        }
+    }
     println!(
-        "交付 {}  样例 {}\n证据 {} · 基线 {} · 未隔离本机权限",
-        v.field("artifacts"),
-        v.field("cases"),
-        v.field("directory"),
-        v.field("baseline")
+        "证据 {} · 基线 {} · 未隔离本机权限",
+        text("directory"),
+        text("baseline")
     );
+    if let Some(notes) = v.field("scope_notes").as_array() {
+        for note in notes.iter().filter_map(Value::as_str) {
+            println!("  {note}");
+        }
+    }
 }
 
 pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Result<(), String> {
-    let base = ws.root.join("target/reins");
+    let base = if let Some(folder) = env::var_os("REINS_RECEIPTS") {
+        let external = PathBuf::from(folder).canonicalize().map_err(err)?;
+        if external.starts_with(ws.root.canonicalize().map_err(err)?) {
+            return Err("REINS_RECEIPTS must be outside the workspace".into());
+        }
+        external.join(format!(
+            "{:x}",
+            Sha256::digest(ws.root.to_string_lossy().as_bytes())
+        ))
+    } else {
+        ws.root.join("target/reins")
+    };
     let latest = base.join("latest.json");
     let success = base.join("success.json");
     if opts.command == "report" {
@@ -454,6 +563,9 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
             println!("上一次通过 {}", data.field("last_success"));
         }
         let state = validate_artifacts(&data).and_then(|()| {
+            if *data.field("tool_sha256") != hash(&env::current_exe().map_err(err)?)? {
+                return Err("验收工具已变化，请重验".into());
+            }
             if *data.field("input") != fingerprint(&inputs(&ws.root)?)? {
                 return Err("输入已变化，请重验".into());
             }
@@ -483,7 +595,17 @@ pub(crate) fn run(ws: &WorkspaceInfo, excluded: &[String], opts: &Options) -> Re
         .as_nanos()
         .to_string();
     let dir = base.join(id);
-    let mut data = json!({"schema":1,"version":crate::VERSION,"host":format!("{}-{}",env::consts::ARCH,env::consts::OS),"packages":packages,"excluded":excluded,"plan":gates,"tools":tools(&ws.root,&gates)?,"steps":[],"status":"未完成","artifacts":{},"cases":[],"baseline":opts.baseline.as_ref().map_or("project",|_|"external lock"),"isolated":false});
+    let mut data = json!({
+        "schema": 1, "version": crate::VERSION, "host": format!("{}-{}",env::consts::ARCH,env::consts::OS),
+        "packages": packages, "excluded": excluded, "plan": gates,
+        "tools": tools(&ws.root,&gates)?, "steps": [], "status": "未完成",
+        "artifacts": {}, "cases": [], "baseline":opts.baseline.as_ref().map_or("project",|_|"external lock"),
+        "isolated":false, "profile":"release", "features":"Cargo defaults",
+        "tool_sha256":hash(&env::current_exe().map_err(err)?)?,
+        "proof_cache":"disabled; fresh run",
+        "scope_notes": ["不覆盖外部依赖内部行为", "Kani 只证明各个 harness 定义的输入域",
+                        "Verus 结论以规格和可信原语为前提，宏体不参与常规变异测试"]
+    });
     if opts.command == "doctor" {
         *data.slot("status")? = json!("环境诊断，不代表验收");
         display(&data, opts);

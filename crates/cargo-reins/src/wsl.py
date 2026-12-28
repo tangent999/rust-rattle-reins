@@ -15,6 +15,8 @@ gate = sys.argv[1]
 if gate not in ("kani", "coverage", "mutants"):
     sys.exit("Unsupported WSL gate")
 if len(sys.argv) == 3 and sys.argv[2] == "probe":
+    if not (Path("crates/cargo-reins/Cargo.toml").is_file() or (home / ".cargo/bin/cargo-reins").is_file()):
+        sys.exit("Install cargo-reins inside WSL before using this project")
     command = "llvm-cov" if gate == "coverage" else gate
     sys.exit(subprocess.call(["cargo", command, "--version"]))
 

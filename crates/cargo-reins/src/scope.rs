@@ -190,3 +190,63 @@ pub(crate) fn development(ws: &WorkspaceInfo, release: bool) -> Result<(), Strin
     }
     Ok(())
 }
+
+pub(crate) fn inspect(ws: &WorkspaceInfo, opts: &Options) -> Result<(), String> {
+    let target = fs::canonicalize(opts.module.as_ref().ok_or("inspect --module PATH")?)
+        .map_err(|e| e.to_string())?;
+    let root = fs::canonicalize(&ws.root).map_err(|e| e.to_string())?;
+    let mut owners = Vec::new();
+    for m in &ws.members {
+        for dir in &m.src_dirs {
+            if target.starts_with(fs::canonicalize(root.join(dir)).map_err(|e| e.to_string())?) {
+                owners.push(m.name.clone());
+                break;
+            }
+        }
+    }
+    if owners.len() != 1 {
+        return Err("Select exactly one package source subtree".into());
+    }
+    let mut files = Vec::new();
+    if target.is_dir() {
+        crate::audit::collect_rs_files(&target, &mut files)?;
+    } else if target.extension().is_some_and(|ext| ext == "rs") {
+        files.push(target);
+    }
+    if files.is_empty() {
+        return Err("No Rust files selected".into());
+    }
+    let cfg = crate::ReinsConfig::load(ws)?;
+    let mut problems = Vec::new();
+    for path in files {
+        let rel =
+            crate::config::normalize_rel_path(&root, &path).ok_or("Path outside workspace")?;
+        println!("AST: {rel}");
+        let code = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        problems.extend(crate::audit::audit_rust_source_with_options(
+            &rel,
+            &code,
+            cfg.is_spec_rs_file(&rel),
+            cfg.l3.forbid_trusted_in_non_spec,
+            cfg.is_in_l3_member(ws, &rel),
+        )?);
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    let package = owners.first().ok_or("No owner")?;
+    run_cargo_step(
+        &format!("Owner tests: {package}"),
+        &ws.root,
+        &[
+            "test",
+            "--package",
+            package,
+            "--all-targets",
+            "--",
+            "--include-ignored",
+        ],
+    )?;
+    println!("仅对所选源码进行静态审计并运行所属包测试。未完成包级验收或数学证明。");
+    Ok(())
+}

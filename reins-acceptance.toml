@@ -1,0 +1,15 @@
+# Exercise the actual Release artifact after it is copied for delivery.
+[[case]]
+id = "decimal-boundaries"
+requirement = "输出有符号十进制整数，保留负号，零无前导位，支持两个极值"
+bin = "decimal_export"
+args = ["-9223372036854775808", "-123", "0", "1", "9223372036854775807"]
+stdout = "-9223372036854775808\n-123\n0\n1\n9223372036854775807\n"
+
+[[case]]
+id = "decimal-invalid"
+requirement = "非法文本必须失败，不得输出已解析的前缀"
+bin = "decimal_export"
+args = ["12", "oops"]
+exit = 1
+stdout = ""

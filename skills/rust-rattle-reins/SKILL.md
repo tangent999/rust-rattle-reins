@@ -4,6 +4,10 @@ description: Write, optimize, and verify standard Rust code under tiered L0–L3
 license: Apache-2.0
 ---
 
+> **Local workflow** — Start with [local delivery](references/local-delivery.md).
+> Use `cargo reins check` during development. Formal verification runs Release tests and all declared proof gates.
+> Historical zero-check names describe optimization goals. Confirm generated code on each target.
+
 # Writing High-Performance, Governed Rust with `rust-rattle-reins`
 
 This skill adapts the AI-driven engineering workflow of Anthropic's [Rattle](https://github.com/anthropics/rattle) (Apache-2.0) to **100% standard, cross-platform Rust / Cargo** (Windows, macOS, Linux; x86-64 and ARM64, Rust 1.88+).
@@ -16,7 +20,7 @@ The core idea: **combine hardened compile-time guardrails (L0), differential/cov
 - **L1 (Tested)**: L0 + Plain Oracle / Bolero property tests + `cargo-llvm-cov` line/region coverage thresholds + `cargo-mutants` mutation kill-score gate.
 - **L2 (Bounded-Proved)**: L1 + `#[reins::requires]` / `#[reins::ensures]` / `#[reins::modifies]` on every non-`spec_*` `pub fn`, backed by `#[kani::proof_for_contract(...)]` harnesses verified via `cargo kani -Z function-contracts` in CI.
 - **L3 (Deductively Proved — Verus)**: L1 + unbounded mathematical functional correctness proofs inside `verus! { ... }` against protected `spec_*.rs` `spec fn` specifications, verified via `cargo reins verus` (`cargo verus verify -- --no-cheating`), with zero `assume`/`admit`/`external_body`/`#[verus::trusted]` holes and static API safety enforcement (`check_api_safety = true`).
-- **L3+ (Proved Zero-Check Execution via `reins-proved-ops`)**: Inside an L3 crate (`unsafe_code = "forbid"` still enforced!), lower Z3-proved bounds, capacity, and `cmov` invariants through the locked TCB crate `reins-proved-ops` (`slice_get_unchecked`, `slice_read_u32/u64_le_unchecked`, `proved_assume`, `proved_unreachable`, `proved_select_unpredictable`, `ProvedBuf<T>`) to reach `0` `panic_bounds_check` instructions in Release assembly while keeping every `fn` (public & private) inside `verus! { ... }` (`P3-G`).
+- **L3+ (Proved Zero-Check Execution via `reins-proved-ops`)**: Inside an L3 crate (`unsafe_code = "forbid"` still enforced!), lower Z3-proved bounds, capacity, and `cmov` invariants through the locked TCB crate `reins-proved-ops` (`slice_get_unchecked`, `slice_read_u32/u64_le_unchecked`, `proved_assume`, `proved_select_unpredictable`, `ProvedBuf<T>`) to reach `0` `panic_bounds_check` instructions in Release assembly while keeping every `fn` (public & private) inside `verus! { ... }` (`P3-G`).
 
 For full setup templates (`.reins.toml`, per-tier `Cargo.toml`, CI workflow, and all `reins-proved-ops` zero-check patterns), read [references/l0-l3-setup-and-zero-check.md](references/l0-l3-setup-and-zero-check.md).
 

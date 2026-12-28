@@ -193,7 +193,8 @@ impl VerusFileCollector<'_> {
                                         if s == "requires" {
                                             has_requires_clause = true;
                                         } else if s == "ensures" || s == "returns" {
-                                            has_spec_clause = true;
+                                            let next = tokens.get(scan.saturating_add(1));
+                                            has_spec_clause = next.is_some_and(|tok| !matches!(tok,TokenTree::Ident(id) if id=="true" || id=="false"));
                                         }
                                         scan = scan.saturating_add(1);
                                     }
@@ -845,25 +846,46 @@ pub(crate) fn run_verus_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> R
             args.join(" ")
         );
 
-        let status = verus_command(&ws.root, &cargo_verus_bin)
+        // Keep vstd reusable but never mistake Cargo's "Fresh" for a proof.
+        let cache = ws.root.join("target/reins-verify-build");
+        let tmp = ws.root.join("target/reins-verus-tmp");
+        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        if cache.join("CACHEDIR.TAG").is_file() {
+            let clean = crate::config::cargo_command(&ws.root)
+                .args(["clean", "--package", &member.name, "--target-dir"])
+                .arg(&cache)
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !clean.success() {
+                return Err("Cannot prepare isolated verifier build".into());
+            }
+        }
+        let mut command = verus_command(&ws.root, &cargo_verus_bin);
+        if cfg!(windows) {
+            command.env("TMP", &tmp).env("TEMP", &tmp);
+        }
+        let output = command
             .args(args)
-            .env(
-                "CARGO_TARGET_DIR",
-                ws.root.join("target").join(format!(
-                    "reins-verus-{}-{}",
-                    std::process::id(),
+            .env("CARGO_TARGET_DIR", cache)
+            .output()
+            .map_err(|e| format!("Failed to run Verus: {e}"))?;
+        let status = output.status;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        println!("{log}");
+        if status.success() {
+            let count = crate::acceptance::proof_count("verus", &log).unwrap_or_default();
+            if count == 0 {
+                return Err(format!(
+                    "未完成 {}: missing Verus proof evidence",
                     member.name
-                )),
-            )
-            .status()
-            .map_err(|err| {
-                format!(
-                    "Failed to execute `{}` for `{}`: {err}",
-                    cargo_verus_bin.display(),
-                    member.name
-                )
-            })?;
-
+                ));
+            }
+            println!("  OK (Verus package {}: {count} verified)", member.name);
+        }
         if !status.success() {
             return Err(format!(
                 "Verus deductive verification FAILED for `{}` with exit status {status}",

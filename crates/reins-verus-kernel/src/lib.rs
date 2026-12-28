@@ -16,6 +16,9 @@
 //! zero `assume`, zero `admit`, zero `external_body`, and zero `#[verus::trusted]`
 //! holes. Exposes ordinary safe Rust APIs to the rest of the workspace.
 
+pub mod decimal;
+pub mod spec_decimal;
+pub use decimal::append_decimal;
 pub mod decode_kernel;
 pub mod encode_kernel;
 pub mod perf_kernels;

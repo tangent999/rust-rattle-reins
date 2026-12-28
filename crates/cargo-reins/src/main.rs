@@ -7,9 +7,8 @@
 //!   `clippy.toml`, `.reins.toml`, `AGENTS.md`, `CLAUDE.md`, and Agent Skills.
 //! - `cargo reins lock` — Generates/updates `reins.lock` (SHA-256 hashes of all
 //!   protected files + baseline test inventory + baseline Kani harness inventory).
-//! - `cargo reins verify [--base <ref>] [--ci] [--allow-spec-edit] [--coverage] [--mutants] [--miri] [--kani]` —
-//!   Runs the full 6-gate L0 pipeline + L2 static contract/harness coverage audit,
-//!   plus optional L1/L2 dynamic verifiers.
+//! - Cargo reins check runs development gates. Verify additionally runs
+//!   release checks, configured proofs, coverage, mutants and delivery cases.
 //! - `cargo reins audit [--base <ref>] [--ci] [--allow-spec-edit]` — Runs gates 1–3 + L2 static audit.
 //! - `cargo reins coverage` — Runs L1 source line/region coverage gate (`cargo-llvm-cov`).
 //! - `cargo reins mutants [--in-diff <file>]` — Runs L1 mutation testing gate (`cargo-mutants`).
@@ -184,6 +183,11 @@ COMMANDS:
                     - Appends `forbid` lints to Cargo.toml
                     - Generates clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and Agent Skills
     lock          Generate/update `{LOCK_FILE_NAME}` (protected-file hashes, test, Kani & Verus inventories)
+    setup         Preview a pinned toolchain (--level L0..L3, --apply to install)
+    bench         Time programs on fixed stdin and exact stdout: PLAN.toml --out FILE
+    compare       Compare compatible JSON benchmark reports
+    codegen       Inspect one delivered binary: PATH SYMBOL [--require-no-direct-bounds]
+    inspect       Local AST audit and owner tests (--module PATH), never formal acceptance
     doctor        Show required tools, scope and native/WSL execution plan
     verify        Formal local acceptance: check + release + mandatory L1/L2/L3 tools
     report        Read latest attempt and last success, recheck inputs and artifact hashes
@@ -403,6 +407,13 @@ also_require_kani = false
         opts.force,
     )?;
 
+    write_template_file(
+        &ws.root,
+        "skills/rust-rattle-reins/references/local-delivery.md",
+        include_str!("../templates/local-delivery.md"),
+        opts.dry_run,
+        opts.force,
+    )?;
     println!("\nNext steps:");
     if ws.is_workspace {
         println!(
@@ -495,6 +506,9 @@ fn run(opts: &Options) -> Result<(), String> {
         _ => {}
     }
 
+    if opts.command == "verify" && (opts.allow_spec_edit || opts.in_diff.is_some()) {
+        return Err("verify cannot override the acceptance baseline or scope".into());
+    }
     if opts.ci_mode && opts.allow_spec_edit {
         return Err(String::from(
             "`--allow-spec-edit` is forbidden in `--ci` mode. \
@@ -505,6 +519,9 @@ fn run(opts: &Options) -> Result<(), String> {
     let mut ws = discover_workspace()?;
     if opts.command == "init" {
         return scope::init(&mut ws, opts);
+    }
+    if opts.command == "inspect" {
+        return scope::inspect(&ws, opts);
     }
     if !opts.packages.is_empty() || opts.module.is_some() {
         return Err("Scope changes are only accepted at init".into());
@@ -671,6 +688,27 @@ fn run(opts: &Options) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    let mut args = env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "reins") {
+        args.next();
+    }
+    if args
+        .peek()
+        .is_some_and(|a| matches!(a.as_str(), "setup" | "bench" | "compare" | "codegen"))
+    {
+        return match evidence::python().args(args).status() {
+            Ok(status) => ExitCode::from(
+                status
+                    .code()
+                    .and_then(|c| u8::try_from(c).ok())
+                    .unwrap_or(2),
+            ),
+            Err(e) => {
+                eprintln!("Python 3.11+ required for these optional tools: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let opts = match parse_args() {
         Ok(o) => o,
         Err(msg) => {

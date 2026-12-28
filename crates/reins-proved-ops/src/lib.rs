@@ -1,10 +1,7 @@
 //! **PROTECTED TCB CRATE (`reins-proved-ops`)**
 //!
-//! Human-audited, Verus-specified execution primitives that lower **Assurance Level L3**
-//! unbounded deductive proofs directly to Rattle-grade zero-bounds-check,
-//! zero-zero-fill, LLVM-`assume`-guided machine code — **without ever granting
-//! arbitrary `unsafe` to AI-generated L3 kernels**.
-//!
+//! Verus-specified primitives with runtime guards for ordinary Rust callers.
+//! These functions are trusted implementations. Measure code generation separately.
 //! ## Trust Model (P3-G)
 //! - Protected by `reins.lock` (v3) SHA-256 hashing and `.github/CODEOWNERS`.
 //! - `cargo reins` enforces that **ONLY L3 Verus-verified crates** may depend on
@@ -146,7 +143,7 @@ unsafe fn write_bytes_fast(dst: *mut u8, byte: u8, count: usize) {
 
 verus! {
 
-/// Proved zero-bounds-check slice read.
+/// Guarded slice read.
 ///
 /// Caller MUST deductively prove `idx < s@.len()` under Verus (`--no-cheating`).
 #[verus::trusted]
@@ -163,7 +160,7 @@ pub fn slice_get_unchecked<T>(s: &[T], idx: usize) -> (r: &T)
     unsafe { s.get_unchecked(idx) }
 }
 
-/// Proved zero-bounds-check slice element write.
+/// Guarded slice element write.
 ///
 /// Caller MUST deductively prove `idx < old(s)@.len()` under Verus (`--no-cheating`).
 #[verus::trusted]
@@ -182,7 +179,7 @@ pub fn slice_set_unchecked<T>(s: &mut [T], idx: usize, val: T)
     }
 }
 
-/// Proved zero-bounds-check fixed-size array read.
+/// Guarded fixed-size array read.
 ///
 /// Caller MUST deductively prove `idx < N` under Verus (`--no-cheating`).
 #[verus::trusted]
@@ -199,7 +196,7 @@ pub fn array_get_unchecked<T, const N: usize>(ar: &[T; N], idx: usize) -> (r: &T
     unsafe { ar.get_unchecked(idx) }
 }
 
-/// Proved zero-bounds-check fixed-size array write.
+/// Guarded fixed-size array write.
 ///
 /// Caller MUST deductively prove `idx < N` under Verus (`--no-cheating`).
 #[verus::trusted]
@@ -218,7 +215,7 @@ pub fn array_set_unchecked<T, const N: usize>(ar: &mut [T; N], idx: usize, val: 
     }
 }
 
-/// Proved zero-bounds-check unaligned 4-byte little-endian `u32` load.
+/// Guarded unaligned 4-byte little-endian `u32` load.
 ///
 /// Lowers to a single unaligned `mov` instruction on x86-64/ARM64 with zero
 /// slice-construction or bounds-check overhead.
@@ -241,7 +238,7 @@ pub fn slice_read_u32_le_unchecked(s: &[u8], offset: usize) -> (val: u32)
     u32::from_le(raw)
 }
 
-/// Proved zero-bounds-check unaligned 8-byte little-endian `u64` load.
+/// Guarded unaligned 8-byte little-endian `u64` load.
 ///
 /// Lowers to a single unaligned 64-bit `mov` instruction on x86-64/ARM64 with
 /// zero slice-construction or bounds-check overhead.
@@ -447,7 +444,7 @@ impl<T> ProvedBuf<T> {
         }
     }
 
-    /// Proved zero-bounds-check element read.
+    /// Guarded element read.
     #[verus::trusted]
     #[verifier::external_body]
     #[inline(always)]
@@ -528,7 +525,7 @@ impl ProvedBuf<u8> {
     }
 
     /// Copies `src[start..start + len]` directly into uninitialized spare
-    /// capacity via `copy_nonoverlapping` (`memcpy`), with zero bounds checks,
+    /// capacity via `copy_nonoverlapping` (`memcpy`), with compiler-dependent bounds checks,
     /// zero capacity checks, and zero prior zero-initialization.
     #[verus::trusted]
     #[verifier::external_body]

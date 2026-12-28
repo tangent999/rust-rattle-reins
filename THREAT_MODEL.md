@@ -1,8 +1,13 @@
 # Threat Model (`rust-rattle-reins`)
 
+> **Local acceptance (current branch)** — See [the delivery workflow](skills/rust-rattle-reins/references/local-delivery.md) and [Chinese guide](docs/local.zh-CN.md).
+> Use **cargo reins check** during development and **cargo reins verify** for actual tiered verification, Release tests and delivery.
+> Earlier v0.2.2 measurements and zero-check descriptions below are historical. Public memory preconditions now remain active in Release.
+> Independent baseline comparison does not isolate same-user permissions.
+
 > Inspired by the honesty and clarity of `anthropics/rattle` (`rattle/docs/THREAT_MODEL.md`, Apache-2.0).
 >
-> **Summary**: `rust-rattle-reins` (Phase 3 / **Tiered Assurance Framework L0–L3**) combines hardened compile-time guardrails (**L0**), differential/property testing + source coverage + mutation testing (**L1**), Kani native function-contract bounded model checking (**L2**), and Verus unbounded deductive functional correctness proofs (**L3**) for standard Cargo projects. Local `cargo reins verify` provides fast feedback; **protected Git branches + Required CI checks + `.github/CODEOWNERS` + `reins.lock` (v3)** form the actual trust anchor.
+> **Summary**: `rust-rattle-reins` (Phase 3 / **Tiered Assurance Framework L0–L3**) combines hardened compile-time guardrails (**L0**), differential/property testing + source coverage + mutation testing (**L1**), Kani native function-contract bounded model checking (**L2**), and Verus unbounded deductive functional correctness proofs (**L3**) for standard Cargo projects. Local `cargo reins check` provides fast feedback; **protected Git branches + Required CI checks + `.github/CODEOWNERS` + `reins.lock` (v3)** form the actual trust anchor.
 
 ---
 
@@ -127,4 +132,4 @@ To activate the CI trust anchor on `main`, configure **Settings → Branches →
    - `L1 Mutation Testing Gate (Ubuntu)`
    - `Miri UB Verification (Ubuntu)`
    - `Benchmarks & Red-Team Suite (Ubuntu)`
-4. **Optional stricter PR gate for downstream business repos**: replace `cargo reins verify --ci` with `cargo reins verify --ci --base origin/${{ github.base_ref }}` in CI if any PR touching protected specs/manifests/lockfile should fail CI outright until explicitly approved.
+4. **Optional stricter PR gate for downstream business repos**: replace `cargo reins check --ci` with `cargo reins check --ci --base origin/${{ github.base_ref }}` in CI if any PR touching protected specs/manifests/lockfile should fail CI outright until explicitly approved.

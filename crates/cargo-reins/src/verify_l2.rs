@@ -165,29 +165,37 @@ fn extract_type_base_ident(ty: &Type) -> Option<String> {
     }
 }
 
+// Static quality floor, not a theorem about the business semantics.
 fn has_contract_attribute(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
-        if let Some(last) = attr.path().segments.last() {
-            let name = last.ident.to_string();
-            if matches!(name.as_str(), "requires" | "ensures" | "modifies") {
-                return true;
-            }
-        }
-        if attr.path().is_ident("cfg_attr")
-            && let Meta::List(ref list) = attr.meta
+        if !attr
+            .path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "ensures")
         {
-            let tokens: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
-            let parts = split_top_level_commas(&tokens);
-            if let Some((_, nested)) = parts.split_first() {
-                return nested.iter().any(|item| {
-                    extract_leading_path_last_ident(item).is_some_and(|(id, _)| {
-                        matches!(id.as_str(), "requires" | "ensures" | "modifies")
-                    })
-                });
-            }
+            return false;
         }
-        false
+        let Ok(closure) = attr.parse_args::<syn::ExprClosure>() else {
+            return false;
+        };
+        meaningful(&closure.body)
     })
+}
+fn meaningful(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Lit(_) => false,
+        syn::Expr::Paren(p) => meaningful(&p.expr),
+        syn::Expr::Group(p) => meaningful(&p.expr),
+        syn::Expr::Block(b) => match b.block.stmts.last() {
+            Some(syn::Stmt::Expr(value, None)) => meaningful(value),
+            _ => false,
+        },
+        syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::Eq(_)) => {
+            !matches!((&*b.left,&*b.right),(syn::Expr::Path(x),syn::Expr::Path(y)) if x.path.get_ident().is_some() && x.path.get_ident()==y.path.get_ident())
+        }
+        _ => true,
+    }
 }
 
 /// Parses a `#[kani::proof]`, `#[kani::proof_for_contract(target)]`, or
@@ -440,9 +448,7 @@ pub(crate) fn run_l2_contract_coverage_audit(
             } else {
                 let mut reasons = Vec::new();
                 if !contract_ok {
-                    reasons.push(
-                        "missing `#[reins::requires]`/`#[reins::ensures]`/`#[reins::modifies]`",
-                    );
+                    reasons.push("missing nontrivial #[reins::ensures] result or state contract");
                 }
                 if !has_harness {
                     reasons.push("missing `#[kani::proof_for_contract(...)]` harness");
@@ -562,7 +568,7 @@ pub(crate) fn run_kani_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Re
         println!(
             "  Verifying `{pkg}` with `cargo kani -Z function-contracts -Z stubbing -j 4 --package {pkg} --tests --cbmc-args --object-bits 11`..."
         );
-        let status = cargo_command(&ws.root)
+        let output = cargo_command(&ws.root)
             .args([
                 "kani",
                 "-Z",
@@ -582,8 +588,28 @@ pub(crate) fn run_kani_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Re
                 "--object-bits",
                 "11",
             ])
-            .status()
+            .output()
             .map_err(|err| format!("Failed to execute `cargo kani` for `{pkg}`: {err}"))?;
+        let status = output.status;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        println!("{log}");
+        if status.success() {
+            let count = crate::acceptance::proof_count("kani", &log).unwrap_or_default();
+            let expected = collect_kani_harnesses(ws)?
+                .into_iter()
+                .filter(|s| s.starts_with(&format!("{pkg}::")))
+                .count();
+            if count == 0 || count < expected {
+                return Err(format!(
+                    "未完成 {pkg}: got {count} verified Kani harnesses, inventory {expected}"
+                ));
+            }
+            println!("  OK (Kani package {pkg}: {count} verified)");
+        }
         if !status.success() {
             return Err(format!(
                 "Kani formal verification failed for `{pkg}` with exit status {status}"
@@ -691,5 +717,20 @@ mod tests {
         assert!(err.contains("33.3%"));
 
         fs::remove_dir_all(&tmp).expect("cleanup");
+    }
+}
+
+#[test]
+fn contract_requires_a_meaningful_postcondition() {
+    for predicate in [
+        "requires(true)",
+        "ensures(|_| true)",
+        "ensures(|r| { true })",
+        "ensures(|r| r == r)",
+    ] {
+        let sample =
+            syn::parse_str::<syn::ItemFn>(&format!("#[reins::{predicate}] pub fn sample() {{}}"))
+                .expect("valid sample");
+        assert!(!has_contract_attribute(&sample.attrs));
     }
 }

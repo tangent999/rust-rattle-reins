@@ -11,7 +11,7 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
         .map_err(|e| e.to_string())?
         .parse::<toml::Table>()
         .map_err(|e| e.to_string())?;
-    if doc.keys().any(|k| k != "case") {
+    if doc.keys().any(|k| k != "case" && k != "hotspot") {
         return Err("Unknown acceptance field".into());
     }
     let examples = doc
@@ -41,6 +41,9 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
             return Err(format!("Invalid/duplicate case ID: {id}"));
         }
         let req = field("requirement")?;
+        if req.trim().is_empty() {
+            return Err(format!("case {id} lacks requirement"));
+        }
         let bin = field("bin")?;
         let path = artifacts
             .get(bin)
@@ -82,5 +85,51 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
         }
         evidence.push(json!({"id":id,"requirement":req,"binary":bin,"kind":"example","exit":exit,"work":work}));
     }
+    if let Some(list) = doc.get("hotspot") {
+        for item in list.as_array().ok_or("Expected [[hotspot]]")? {
+            let t = item.as_table().ok_or("Expected [[hotspot]]")?;
+            if t.len() != 2 {
+                return Err("Expected exactly hotspot.bin and hotspot.symbol".into());
+            }
+            let bin = t
+                .get("bin")
+                .and_then(toml::Value::as_str)
+                .ok_or("Expected hotspot.bin")?;
+            let symbol = t
+                .get("symbol")
+                .and_then(toml::Value::as_str)
+                .ok_or("Expected hotspot.symbol")?;
+            let path = artifacts
+                .get(bin)
+                .and_then(|v| v.get("path"))
+                .and_then(Value::as_str)
+                .ok_or("Unknown hotspot binary")?;
+            let out = python()
+                .args(["codegen", path, symbol, "--require-no-direct-bounds"])
+                .output()
+                .map_err(|e| format!("未完成 codegen: {e}"))?;
+            if !out.status.success() {
+                let reason = if out.status.code() == Some(1) {
+                    "不通过"
+                } else {
+                    "未完成"
+                };
+                return Err(format!(
+                    "{reason} codegen {symbol}: {} {}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            evidence.push(
+                serde_json::from_slice(&out.stdout).map_err(|e| format!("未完成 codegen: {e}"))?,
+            );
+        }
+    }
     Ok(json!(evidence))
+}
+
+pub(crate) fn python() -> Command {
+    let mut cmd = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    cmd.args(["-I", "-c", include_str!("measure.py")]);
+    cmd
 }

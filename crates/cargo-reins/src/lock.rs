@@ -174,8 +174,9 @@ pub(crate) fn collect_test_inventory(ws: &WorkspaceInfo) -> Result<Vec<String>, 
 /// baseline test inventory + baseline Kani proof harness inventory + baseline
 /// Verus L3 spec/exec/proof item inventory).
 pub(crate) fn write_lockfile(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> Result<LockData, String> {
-    let files = collect_protected_files(&ws.root, cfg)?;
     let tests = collect_test_inventory(ws)?;
+    // Include the Cargo.lock produced by the first build.
+    let files = collect_protected_files(&ws.root, cfg)?;
     let kani_harnesses = collect_kani_harnesses(ws)?;
     let verus_items = collect_verus_items(ws, cfg)?;
 

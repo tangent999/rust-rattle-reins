@@ -1,5 +1,10 @@
 # rust-rattle-reins
 
+> **Local acceptance (current branch)** — See [the delivery workflow](skills/rust-rattle-reins/references/local-delivery.md) and [Chinese guide](docs/local.zh-CN.md).
+> Use **cargo reins check** during development and **cargo reins verify** for actual tiered verification, Release tests and delivery.
+> Earlier v0.2.2 measurements and zero-check descriptions below are historical. Public memory preconditions now remain active in Release.
+> Independent baseline comparison does not isolate same-user permissions.
+
 [中文说明 (README.zh-CN.md)](README.zh-CN.md) | [Threat Model (THREAT_MODEL.md)](THREAT_MODEL.md)
 
 **Tiered Assurance Framework (L0–L3) and CI-anchored supervision for AI-generated Rust — adapting the formal-engineering workflow of Anthropic's [Rattle](https://github.com/anthropics/rattle) into standard, cross-platform Cargo/Rust.**

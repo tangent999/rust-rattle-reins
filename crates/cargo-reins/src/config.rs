@@ -444,8 +444,10 @@ impl ReinsConfig {
         let mut set: BTreeSet<String> = BTreeSet::new();
         for fixed in [
             "Cargo.toml",
+            "Cargo.lock",
             ".reins.toml",
             "reins-acceptance.toml",
+            "tests/local_acceptance.py",
             LOCK_FILE_NAME,
             ".cargo/config.toml",
             ".cargo/config",

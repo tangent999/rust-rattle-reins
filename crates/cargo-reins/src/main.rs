@@ -80,6 +80,9 @@ struct Options {
     baseline: Option<PathBuf>,
     run_coverage: bool,
     run_mutants: bool,
+    fresh: bool,
+    reuse_proof: Option<PathBuf>,
+    proof_sha256: Option<String>,
 }
 
 fn parse_args(mut raw_args: Vec<String>, zh: bool) -> Result<Options, String> {
@@ -132,6 +135,13 @@ fn parse_args(mut raw_args: Vec<String>, zh: bool) -> Result<Options, String> {
                     return Err(String::from("`--in-diff` path must not be empty"));
                 }
                 opts.in_diff = Some(PathBuf::from(value));
+            }
+            "--fresh" => opts.fresh = true,
+            "--reuse-proof" => {
+                opts.reuse_proof = Some(iter.next().ok_or("missing trusted report path")?.into())
+            }
+            "--proof-sha256" => {
+                opts.proof_sha256 = Some(iter.next().ok_or("missing trusted digest")?)
             }
             "--dry-run" => opts.dry_run = true,
             "--force" => opts.force = true,
@@ -211,6 +221,7 @@ fn print_help(opts: &Options) {
   coverage   覆盖率          mutants    变异测试
   kani       有界证明        verus      演绎证明
   bench      测速            compare    对比测速结果
+  explore    按预算筛选候选并完整验收      verify --fresh 强制重验
   codegen    检查机器码      regression 回归测试
   metrics    仓库基准        lock       人工批准后更新基线
 --json 输出机器可读数据。--baseline 路径 指定独立锁文件。--lang en 查看完整英文选项。"
@@ -231,6 +242,7 @@ COMMANDS:
     lock          Generate/update `{LOCK_FILE_NAME}` (protected-file hashes, test, Kani & Verus inventories)
     setup         Preview a pinned toolchain (--level L0..L3, --apply to install)
     bench         Time programs on fixed stdin and exact stdout: PLAN.toml --out FILE
+    explore       Screen then verify candidates on held-out examples: PLAN.toml --out FILE
     compare       Compare compatible JSON benchmark reports
     codegen       Inspect one delivered binary: PATH SYMBOL [--require-no-direct-bounds]
     spec          Show requirements and evidence gaps [--proposal FILE] [--json]
@@ -262,6 +274,8 @@ FLAGS:
     --package NAME    Repeat on init to select workspace packages
     --module PATH     Preview a local module with init --dry-run
     --baseline PATH   Independently stored copy of the approved reins.lock (verify)
+    --fresh           Force a new verification (default)
+    --reuse-proof PATH --proof-sha256 SHA   Pin a trusted external receipt for identical proof inputs
     --json            Machine-readable doctor, verify or report
     --base <REF>        Also fail if any protected file (or `{LOCK_FILE_NAME}`) changed vs `<REF>...HEAD`
     --ci                CI trust-anchor mode (forbids `--allow-spec-edit`)
@@ -464,6 +478,14 @@ also_require_kani = false
         opts.force,
     )?;
     for (name, content) in [
+        (
+            "performance.md",
+            include_str!("../templates/performance.md"),
+        ),
+        (
+            "performance.zh-CN.md",
+            include_str!("../templates/performance.zh-CN.md"),
+        ),
         ("acceptance.md", include_str!("../templates/acceptance.md")),
         (
             "acceptance.zh-CN.md",
@@ -608,6 +630,13 @@ fn run(opts: &Options) -> Result<(), String> {
         _ => {}
     }
 
+    if (opts.reuse_proof.is_some() || opts.proof_sha256.is_some() || opts.fresh)
+        && (opts.command != "verify"
+            || opts.reuse_proof.is_some() != opts.proof_sha256.is_some()
+            || (opts.ci_mode || opts.fresh) && opts.reuse_proof.is_some())
+    {
+        return Err("verify expects --fresh or a trusted --reuse-proof PATH --proof-sha256 SHA pair outside CI".into());
+    }
     if opts.command == "verify" && (opts.allow_spec_edit || opts.in_diff.is_some()) {
         return Err("verify cannot override the acceptance baseline or scope".into());
     }
@@ -832,11 +861,20 @@ fn main() -> ExitCode {
     if args.peek().is_some_and(|a| *a == "reins") {
         args.next();
     }
-    if args
-        .peek()
-        .is_some_and(|a| matches!(a.as_str(), "setup" | "bench" | "compare" | "codegen"))
-    {
-        return match evidence::python().args(args).status() {
+    if args.peek().is_some_and(|a| {
+        matches!(
+            a.as_str(),
+            "setup" | "bench" | "explore" | "compare" | "codegen"
+        )
+    }) {
+        let action = args.peek().map_or("", |s| s.as_str());
+        let mut cmd = evidence::python(action);
+        if let Ok(exe) = std::env::current_exe() {
+            cmd.env("REINS_SUPERVISOR", exe);
+        } else {
+            return ExitCode::from(2);
+        }
+        return match cmd.args(args).status() {
             Ok(status) => ExitCode::from(
                 status
                     .code()

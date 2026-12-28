@@ -1,10 +1,14 @@
 # 本地交付
 
+## 0.5.0 · 性能实验与证明复用
+
+查看[操作指南](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/performance.zh-CN.md)。`bench` 记录原始样本和峰值内存。`explore` 在预算内筛选，再用保留输入和完整验收核对交付文件。`setup` 预览所需工具，`verify --fresh` 强制重新证明。
+
 [English](README.md) · [行为规格和局部检查](templates/acceptance.zh-CN.md)
 
 ## 安装和范围
 
-在自己的 Cargo 项目根目录使用 Rust 1.88 以上、Clippy、rustfmt 和 Git。用 cargo install cargo-reins --version 0.4.1 --locked 安装。Windows 通过 WSL 运行深度验证时，在 WSL 内也安装相同版本。无需 GitHub 远程仓库。运行 cargo reins doctor --lang zh 查看缺少的工具。setup 默认只预览，安装前征得同意。
+在自己的 Cargo 项目根目录使用 Rust 1.88 以上、Clippy、rustfmt 和 Git。用 cargo install cargo-reins --version 0.5.0 --locked 安装。Windows 通过 WSL 运行深度验证时，在 WSL 内也安装相同版本。无需 GitHub 远程仓库。运行 cargo reins doctor --lang zh 查看缺少的工具。setup 默认只预览，安装前征得同意。
 
 新项目先运行 cargo reins init --dry-run。已有工作区可用 cargo reins init -p exporter -p geometry --dry-run。确认以后去掉 --dry-run。已经接入的项目保留原始基线、用户说明和测试，审核后再调整范围。仅需检查慢函数时用 init --module 路径 --dry-run 和 inspect --module 路径。局部结果不能替代整包验证。
 
@@ -24,4 +28,4 @@ Linux 和 WSL 需要 util-linux 提供的 `/usr/bin/prlimit`。Reins 根据可�
 
 ## 测速和升级
 
-使用 bench 和 compare 记录输入、结果、原始计时、波动和内存。codegen 只能提供指定函数的直接代码证据。格式化、分配、检查次数和应用延迟是不同指标。L3 内核只验证指定规格和假设。使用 cargo add reins-verus-kernel@0.4.0 前确认格式兼容。压缩格式仅供本库使用，批量查询保留重复值的首个位置。升级前保存旧实现及基线，不要擅自放宽承诺。
+使用 bench 和 compare 记录输入、结果、原始计时、波动和内存。codegen 只能提供指定函数的直接代码证据。格式化、分配、检查次数和应用延迟是不同指标。L3 内核只验证指定规格和假设。使用 cargo add reins-verus-kernel@0.5.0 前确认格式兼容。压缩格式仅供本库使用，批量查询保留重复值的首个位置。升级前保存旧实现及基线，不要擅自放宽承诺。

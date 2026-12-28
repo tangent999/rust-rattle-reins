@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.5.0 · Performance experiments and proof reuse
+
+See the [experiment guide](docs/performance.md) for paired workloads, held-out verification with `explore`, per-symbol requirements, tool profiles and explicitly pinned proof receipts. Run `verify --fresh` for an independent rerun.
+
+The CLI and kernel move to 0.5.0. The kernel adds `append_decimal_line` and `append_bounded` with exact proof dependencies. Rerun benchmarks for schema 3.
+
 ## 0.4.1
 
 - Update the CLI on Windows and in WSL. The libraries stay at 0.4.0. Run `cargo reins doctor` to check where each step runs.

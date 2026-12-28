@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md)
 
+## 0.5.0
+
+CLI 和内核更新至 0.5.0。支持保留输入、预算筛选、交付文件核对、热点检查、隔离工具组合及用户核准的证明复用。内核新增 `append_decimal_line` 和 `append_bounded`，固定验证依赖。测速结果改为第 3 版，请重新建立基线。详见[操作指南](docs/performance.zh-CN.md)。
+
 ## 0.4.1
 
 - 请同步升级 Windows 和 WSL 的 CLI。库版本保持 0.4.0。运行 `cargo reins doctor --lang zh` 查看每一步的执行环境。

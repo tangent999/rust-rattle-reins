@@ -67,10 +67,21 @@ pub(crate) fn cases(
             .and_then(|v| v.get("path"))
             .and_then(Value::as_str)
             .ok_or("Unknown hotspot binary")?;
-        let out = python()
-            .args(["codegen", path, symbol, "--require-no-direct-bounds"])
+        let mut cmd = python("codegen");
+        cmd.args(["codegen", path, symbol, "--require-no-direct-bounds"]);
+        for requirement in &item.forbid {
+            cmd.arg("--forbid").arg(requirement);
+        }
+        let out = cmd
             .output()
             .map_err(|e| format!("incomplete codegen: {e}"))?;
+        let observed: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
+            format!(
+                "incomplete codegen: {e} {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })?;
+        evidence.push(observed.clone());
         if !out.status.success() {
             let reason = if out.status.code() == Some(1) {
                 "failed"
@@ -83,16 +94,32 @@ pub(crate) fn cases(
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
-        evidence.push(
-            serde_json::from_slice(&out.stdout).map_err(|e| format!("incomplete codegen: {e}"))?,
-        );
+        if observed.get("sha256") != artifacts.get(bin).and_then(|a| a.get("sha256"))
+            || item.forbid.iter().any(|name| {
+                observed
+                    .get("checks")
+                    .and_then(|v| v.get(name))
+                    .and_then(Value::as_str)
+                    != Some("no_direct_reference")
+            })
+            || observed.get("result").and_then(Value::as_str) != Some("no_direct_reference")
+        {
+            return Err(format!(
+                "incomplete codegen: missing or mismatched observation for {symbol}"
+            ));
+        }
     }
     Ok(())
 }
 
-pub(crate) fn python() -> Command {
+pub(crate) fn python(action: &str) -> Command {
     let mut cmd = Command::new(if cfg!(windows) { "python" } else { "python3" });
-    cmd.args(["-I", "-c", include_str!("measure.py")]);
+    let script = match action {
+        "codegen" => include_str!("codegen.py"),
+        "setup" => include_str!("setup.py"),
+        _ => include_str!("measure.py"),
+    };
+    cmd.args(["-I", "-c", script]);
     cmd
 }
 

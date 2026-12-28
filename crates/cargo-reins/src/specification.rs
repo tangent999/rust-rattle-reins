@@ -42,6 +42,8 @@ pub(crate) struct Case {
 pub(crate) struct Hotspot {
     pub bin: String,
     pub symbol: String,
+    #[serde(default)]
+    pub forbid: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -379,7 +381,7 @@ pub(crate) fn rows(spec: &Spec, report: &Value) -> Vec<Value> {
                 })
             });
             if let Some(s) = step {
-                evidence.push(json!({"kind":kind,"target":proof,"scope":r.proof_scope,"package_log":s.field("log"),"basis":"reviewed link + package verification"}));
+                evidence.push(json!({"kind":kind,"target":proof,"scope":r.proof_scope,"package_log":s.field("log"),"basis":"reviewed link + package verification","reused_from":s.field("reused_from")}));
             } else {
                 gaps.push(proof.clone());
             }

@@ -10,3 +10,5 @@ This directory separates two distinct kinds of test suites:
 Run `python tests/local_acceptance.py PATH_TO_CARGO_REINS` for isolated CLI, module and report checks. [中文](README.zh-CN.md)
 
 On Linux or WSL with cargo-mutants and util-linux, run `python3 tests/mutation_limits.py target/debug/cargo-reins` after building the CLI. It checks real allocation failures, low scores and bilingual report replay.
+
+Run `python -B tests/performance.py CLI_PATH` for experiments and receipt binding. Run `python tests/component_consumer.py CLI_PATH NEW_DIRECTORY` to benchmark a separate app. Add `--registry` to exercise the published kernel.

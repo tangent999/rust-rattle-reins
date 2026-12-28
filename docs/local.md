@@ -1,6 +1,6 @@
 # Local delivery with Reins
 
-Install with `cargo install cargo-reins --version 0.4.1 --locked`.
+Install with `cargo install cargo-reins --version 0.5.0 --locked`.
 Confirm `cargo reins --version` outside the Reins repository. Install the same
 version in WSL when using WSL gates. For an existing 0.2.x baseline, review
 the migration and preserve user files. Never rerun init to bypass a failure.
@@ -81,7 +81,7 @@ The per-case timeout_seconds defaults to 30 for the direct process.
 
 ## 4. Optimize within a fixed budget
 For existing LZ or batch search workloads consider the optional
-`cargo add reins-verus-kernel@0.4.0` library. Preserve the wire format and
+`cargo add reins-verus-kernel@0.5.0` library. Preserve the wire format and
 duplicate-key semantics. Benchmark the sorted-vector constructor separately
 from repeated lookups. CLI installation alone does not optimize application code.
 
@@ -100,7 +100,7 @@ seconds = 60
 max_candidates = 5
 min_gain_pct = 5
 strategies = ["buffer"]
-# max_rss_growth_pct = 10  # requires GNU /usr/bin/time on Linux
+# max_rss_growth_pct = 10  # direct-process peak KiB
 [[candidate]]
 name = "original"
 program = "./before"
@@ -113,7 +113,7 @@ strategy = "buffer"
 The first program is the baseline. Feed the same input on stdin. Compare stdout
 exactly and record every timing. This includes startup and I/O. Enforce thread
 and architecture restrictions in the build and review, since a strategy label
-does not constrain the program. Use separate plans for held-out examples.
+does not constrain the program. Use explore for held-out examples.
 Use `cargo reins compare RUN.json` to read the decision. Never auto-merge a winner.
 
 Inspect a uniquely identifiable function via `cargo reins codegen BINARY SYMBOL`.

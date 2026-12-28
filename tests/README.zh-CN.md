@@ -8,3 +8,5 @@
 - cargo reins metrics 包含治理规则回归及吞吐量测试。完整交付仍应运行 cargo reins verify。
 
 在安装了 cargo-mutants 和 util-linux 的 Linux 或 WSL 中构建 CLI 后，运行 `python3 tests/mutation_limits.py target/debug/cargo-reins`，检查真实内存分配失败、低分和双语报告重放。
+
+运行 `python -B tests/performance.py CLI路径` 测试筛选与验收。用 `python tests/component_consumer.py CLI路径 新目录` 复测独立应用，加 `--registry` 可测试公开发行包。

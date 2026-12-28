@@ -1,5 +1,8 @@
 //! Executable acceptance examples for the delivered binaries.
 use serde_json::{Value, json};
+use std::io::{self, Read};
+use std::process::{ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value, String> {
@@ -26,7 +29,13 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
         if t.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "id" | "requirement" | "bin" | "args" | "stdout" | "exit" | "stderr"
+                "id" | "requirement"
+                    | "bin"
+                    | "args"
+                    | "stdout"
+                    | "exit"
+                    | "stderr"
+                    | "timeout_seconds"
             )
         }) {
             return Err("Unknown field in acceptance case".into());
@@ -66,21 +75,25 @@ pub(crate) fn cases(root: &Path, dir: &Path, artifacts: &Value) -> Result<Value,
         };
         let work = dir.join(format!("case-{i}"));
         fs::create_dir(&work).map_err(|e| e.to_string())?;
-        let result = Command::new(path)
-            .args(args)
-            .current_dir(&work)
-            .output()
-            .map_err(|e| e.to_string())?;
-        fs::write(work.join("stdout"), &result.stdout).map_err(|e| e.to_string())?;
-        fs::write(work.join("stderr"), &result.stderr).map_err(|e| e.to_string())?;
-        if result.status.code().map(i64::from) != Some(exit)
-            || result.stdout != expected.as_bytes()
-            || (t.contains_key("stderr") && result.stderr != field("stderr")?.as_bytes())
-        {
+        let seconds = match t.get("timeout_seconds") {
+            None => 30,
+            Some(v) => v
+                .as_integer()
+                .and_then(|s| u64::try_from(s).ok())
+                .filter(|s| *s > 0)
+                .ok_or("timeout_seconds must be positive")?,
+        };
+        let result = run_case(path, &args, &work, Duration::from_secs(seconds))
+            .map_err(|e| format!("未完成 case {id}: {e}"))?;
+        let stdout =
+            matches_file(&work.join("stdout"), expected.as_bytes()).map_err(|e| e.to_string())?;
+        let stderr = !t.contains_key("stderr")
+            || matches_file(&work.join("stderr"), field("stderr")?.as_bytes())
+                .map_err(|e| e.to_string())?;
+        if result.code().map(i64::from) != Some(exit) || !stdout || !stderr {
             return Err(format!(
-                "Case {id} failed: {req} ({} actual exit {})",
-                work.display(),
-                result.status
+                "Case {id} failed: {req} ({} actual exit {result}, stdout match {stdout}, stderr match {stderr})",
+                work.display()
             ));
         }
         evidence.push(json!({"id":id,"requirement":req,"binary":bin,"kind":"example","exit":exit,"work":work}));
@@ -132,4 +145,42 @@ pub(crate) fn python() -> Command {
     let mut cmd = Command::new(if cfg!(windows) { "python" } else { "python3" });
     cmd.args(["-I", "-c", include_str!("measure.py")]);
     cmd
+}
+
+// Keep untrusted output out of the supervisor's memory. The files remain as evidence.
+fn run_case(path: &str, args: &[&str], work: &Path, limit: Duration) -> io::Result<ExitStatus> {
+    let start = Instant::now();
+    let mut child = Command::new(path)
+        .args(args)
+        .current_dir(work)
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(work.join("stdout"))?)
+        .stderr(fs::File::create(work.join("stderr"))?)
+        .spawn()?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if start.elapsed() >= limit {
+            child.kill()?;
+            child.wait()?;
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "case deadline exceeded",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn matches_file(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(
+        u64::try_from(expected.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1),
+    )
+    .read_to_end(&mut bytes)?;
+    Ok(bytes == expected)
 }

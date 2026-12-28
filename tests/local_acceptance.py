@@ -86,6 +86,15 @@ def fixture(root, scoped):
     write(root, source, program)
     command(root, cli, "report", code=2)
     if not scoped:
+        spec = (root / "reins-acceptance.toml").read_text(encoding="utf-8")
+        write(root, "reins-acceptance.toml", spec + "timeout_seconds=1\n")
+        command(root, cli, "lock")
+        commit(root)
+        write(root, source, "fn main() {\n    std::thread::sleep(std::time::Duration::from_secs(5));\n}\n")
+        deadline = json.loads(command(root, cli, "verify", "--json", code=2))
+        assert "deadline exceeded" in deadline["reason"]
+        write(root, source, program)
+    if not scoped:
         write(root, "reins-acceptance.toml", (root / "reins-acceptance.toml").read_text(encoding="utf-8")
               + '\n[[hotspot]]\nbin="exporter"\nsymbol="definitely_absent"\n')
         command(root, cli, "lock")

@@ -7,12 +7,20 @@ version = 3
 ".github/CODEOWNERS" = "sha256:9e74c078a4966c2cec2f3885aa2c54b9f6a0321b87e6cf701d0884c9b7de3b76"
 ".github/workflows/ci.yml" = "sha256:c3f23eb38f1e83961283d415beb0d8744440e66f6cdc00b8370b187581edc179"
 ".reins.toml" = "sha256:61c376dff41d2d5160b2cdf12ac9583174d7fa05c5faccc754c8d5eb39c0d247"
-"Cargo.lock" = "sha256:e4db7a443b4261e6ab5b8cff2d320069b5a21277a1c398b2d4a5b0fa1119dafe"
+"Cargo.lock" = "sha256:11f16af8eb59800f2879b1446b85b4bb4c06bea21eae02bea454a3fd5dbf44c3"
 "Cargo.toml" = "sha256:9624d77c0578324cd806b999808b52b439cdaef350400137490d3c0a826fda6c"
 "clippy.toml" = "sha256:b95f8d18594e9931f5ca501963915e70e28cc5dedd92177e742a2e7cd9f572b7"
-"crates/cargo-reins/Cargo.toml" = "sha256:8b61e61e8aae5e68aecadb537f70976734a247a04e8ac8d574ce45890009d6ab"
-"crates/cargo-reins/README.md" = "sha256:3eeadfba420f183924361aec4f5f65138142577e5ca5fc93b34a858b9d034bfd"
-"crates/cargo-reins/README.zh-CN.md" = "sha256:94787d81b519bb1022cdc74c9ba16db0208d7388d039764fdec34b682ba4ee87"
+"crates/cargo-reins/Cargo.toml" = "sha256:84084332a68d3ef5955e36635d2023973b7cbbc07e5c2db1176a27fd03fc2f88"
+"crates/cargo-reins/README.md" = "sha256:c10c89d8f4ddb538bd664c957b80ec1f1fb8b558eb83caf58a5a93f542dac747"
+"crates/cargo-reins/README.zh-CN.md" = "sha256:eed944a3f4915437ada902d5b2b800aec02c6e7249df1f22056fb125bfbc19f0"
+"crates/cargo-reins/prompts/develop-new-project.md" = "sha256:43dc05e4aa9029139e9d52b6f92d2c9669236e7ce781b75a3c04e4d18607d88f"
+"crates/cargo-reins/prompts/optimize-module.md" = "sha256:49de368c9054d651ab7f97916ace5bbdc6801fbba3a391810cbcf7054a73c68f"
+"crates/cargo-reins/prompts/optimize-performance.md" = "sha256:d18e0e95ec90b8f6b27e0a721eeec8a5c118f3f8dfac3cbf16d9b9c491b1ff4b"
+"crates/cargo-reins/prompts/optimize-project.md" = "sha256:2bda986eb1426467bdfa3a13209ea8648c3a3a3c23f228b9b866cbd796f2c2da"
+"crates/cargo-reins/prompts/review-ai-changes.md" = "sha256:f72fb6e00f120b88c2bd259a27ecb6f9c70a24572788ee7062bbf2b091a22bcc"
+"crates/cargo-reins/prompts/shared/measure.md" = "sha256:a4047f42dc41f55bb0799a0076c64ef7e659e0f49ad8a649fb7a44fc2f58e510"
+"crates/cargo-reins/prompts/shared/rules.md" = "sha256:64859cf4230ce08186c202d52d3c0a1db05f274a28d5f006e7cbd3daced70cb7"
+"crates/cargo-reins/prompts/verify-existing-project.md" = "sha256:636e26dcf240beba08b2a962983f777ac6d7f1dde8dd2c2794f7c584371058d4"
 "crates/cargo-reins/src/acceptance.rs" = "sha256:3296913ae4c3639e484c90bab041414d59261782139d60979f0e43f592abbc7b"
 "crates/cargo-reins/src/acceptance/proof_cache.rs" = "sha256:32437ea362fbeac4773597b5873302ff426a62f7b40d08bbf8ede39e979ff4b2"
 "crates/cargo-reins/src/audit.rs" = "sha256:66ef9fa9208d2049ca5cabd793984979be2f1d3f324711e3e8ae9361b8c5688b"
@@ -20,12 +28,13 @@ version = 3
 "crates/cargo-reins/src/config.rs" = "sha256:07b9d3fab704311db51aedb26ffd24c1785f56858ef1e9e8ec9e1bbc1f286bfd"
 "crates/cargo-reins/src/evidence.rs" = "sha256:2991a854c9a275e30b52a2b57639d8d57afb41f77b824748085c2eb162ec506f"
 "crates/cargo-reins/src/lock.rs" = "sha256:5c0183c153e9ea8bc2707db3514656dda22e227ef3347f7e20ac25acfaf142ee"
-"crates/cargo-reins/src/main.rs" = "sha256:adf4aaffba13b88435295653ca83ebb9248de1ba7050bbb3845d2a6089607447"
+"crates/cargo-reins/src/main.rs" = "sha256:bb21d4e13cbad095ec591d5357f89943ba13e6af12ee9200319d732d6a5b55ad"
 "crates/cargo-reins/src/manifest.rs" = "sha256:3a81c7dc97cd838a8504d89377204964389f99fad2544efac21cb3ac71b25a2f"
 "crates/cargo-reins/src/measure.py" = "sha256:c7601318bb4584c3dfc70282a906ef33b203187e12e9767f85b3c31361a1256f"
 "crates/cargo-reins/src/metrics_l1.rs" = "sha256:89928dcbf8cffd669368be791754e0af695e7cd86e5a34f81aa9864ed899327d"
 "crates/cargo-reins/src/module_review.rs" = "sha256:15f442fb8c4e6cc7606a203eb1e018eb1427fc11736833a2ffed3a53c927ca2a"
 "crates/cargo-reins/src/mutation.rs" = "sha256:8b9583c97b5cdb101e9f5c0635d80c886156664f77b719b393efc2eea15dc091"
+"crates/cargo-reins/src/prompt.rs" = "sha256:2852fb57d692552194163f305d6ebfcd67f6ad6fad5f4ad3b9317fa21f0e3fa5"
 "crates/cargo-reins/src/scope.rs" = "sha256:36b19c3e4b6be005bbcc399e4de8af2989ea0473fd5e8b02040372401d1812bd"
 "crates/cargo-reins/src/setup.py" = "sha256:276a20290e3faac0a2bc77cbd46113de231196e625fda01576539393d2f900ba"
 "crates/cargo-reins/src/specification.rs" = "sha256:2640867f11f674a8a0a2a13c6bf00495a418c55d9a53553ae8a3b28d29d0d8d9"
@@ -44,6 +53,7 @@ version = 3
 "crates/cargo-reins/templates/local-delivery.md" = "sha256:409c0ef11c4ea08492493194cb403348fc82c9142551051a3075f3be35fe749a"
 "crates/cargo-reins/templates/performance.md" = "sha256:10cec39f3f274c0e08cd36de42f58f319d96f801ea87634c121156beb384abc2"
 "crates/cargo-reins/templates/workflow.md" = "sha256:91fe297e3b28ce1ca7ac549c56b0511d70fc48d3be4fdde4594ed971bec4ad2d"
+"crates/cargo-reins/tests/prompts.rs" = "sha256:a9676430c675f092dcb398c249b38235ce12c77e98f846c96ac9a8f111d011c7"
 "crates/reins-contracts-macros/Cargo.toml" = "sha256:acdc8336550cca29c1a4a90f7675ce704306122deb7fea99e870662db1428cf4"
 "crates/reins-contracts-macros/src/lib.rs" = "sha256:ba49f12c95114e5135f9553ec7cc0e2faf9fe5e69753b613b66364cef419c47d"
 "crates/reins-contracts/Cargo.toml" = "sha256:d4de771ef748fb91dc7beeb11caebf6d01b0b2afa4f75eb0de3d577484e62e38"
@@ -75,7 +85,7 @@ version = 3
 "tests/regression/tests/release_regression.rs" = "sha256:a76ae140caeb15fbac22c17ae1d7f21a1a6e3d0897ab0f0f0f0d68849493ea49"
 
 [tests]
-count = 62
+count = 66
 names = [
     "cargo-reins::acceptance::proof_cache::tests::every_proof_input_must_match",
     "cargo-reins::acceptance::tests::interrupted_mutations_do_not_imply_a_low_score",
@@ -90,6 +100,8 @@ names = [
     "cargo-reins::audit::tests::catches_unpaired_and_off_matrix_platform_cfgs_in_tests_while_allowing_paired",
     "cargo-reins::audit::tests::ignores_block_comments_raw_strings_and_valid_cfgs",
     "cargo-reins::config::tests::fail_closed_on_malformed_or_unknown_reins_toml",
+    "cargo-reins::invalid_scope_never_falls_back_to_project_optimization",
+    "cargo-reins::lists_six_tasks_in_both_languages",
     "cargo-reins::lock::tests::loads_both_v1_and_v2_lockfiles",
     "cargo-reins::lock::tests::normalized_sha256_matches_across_crlf_and_lf",
     "cargo-reins::manifest::tests::detects_cap_lints_in_parent_cargo_config",
@@ -97,7 +109,9 @@ names = [
     "cargo-reins::manifest::tests::enforces_l3_verus_metadata_and_controlled_lint_relaxation",
     "cargo-reins::metrics_l1::tests::parses_cargo_mutants_outcomes_json",
     "cargo-reins::metrics_l1::tests::parses_llvm_cov_json_and_filters_to_member_src",
+    "cargo-reins::module_selection_is_literal_portable_and_does_not_require_an_existing_path",
     "cargo-reins::mutation::tests::memory_pressure_reduces_parallelism",
+    "cargo-reins::prints_distinct_english_tasks_with_shared_acceptance_rules",
     "cargo-reins::specification::tests::hints_and_domain_changes_are_not_proofs",
     "cargo-reins::specification::tests::only_actual_matching_proof_steps_count",
     "cargo-reins::specification::tests::spec_links_reject_ambiguous_and_unknown_evidence",

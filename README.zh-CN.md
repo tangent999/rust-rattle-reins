@@ -1,6 +1,6 @@
 # rust-rattle-reins
 
-[English](README.md) · [快速上手](#快速上手) · [核心功能](#核心功能) · [实测对比](#实测对比) · [中文文档](docs/README.zh-CN.md) · [crates.io](https://crates.io/crates/cargo-reins)
+[English](README.md) · [快速上手](#快速上手) · [提示词模板](#给-ai-的提示词模板) · [核心功能](#核心功能) · [实测对比](#实测对比) · [中文文档](docs/README.zh-CN.md) · [crates.io](https://crates.io/crates/cargo-reins)
 
 **Reins 是一个 Cargo 插件，用来验收 AI 生成的 Rust 代码，并在保证行为一致的前提下优化性能。**
 
@@ -20,12 +20,33 @@ Windows 和 WSL2 上的回归测试均拦截了 **36/36 个预设违规样例**�
 
 需要 Git、Rust 1.88 或更高版本、Clippy 和 rustfmt。默认等级 L0 可以在本地运行，无需 CI、Python、Kani 或 Verus。
 
+### 给 AI 的提示词模板
+
+想让 AI 只优化导出模块？安装一次命令行工具，运行第二条命令就能拿到写好的提示词。把 `src/export` 换成项目中要优化的文件或目录。
+
+```sh
+cargo install cargo-reins --locked
+cargo reins prompt optimize --module src/export
+```
+
+把输出的英文提示词复制给 AI，再用中文补一句你的具体要求。例如，“用我给的 50 MB 样本测试，导出耗时至少降低 10%。输出要逐字节一致，失败时不能改动原文件。请用中文汇报结果。”
+
+| 想让 AI 做什么 | 生成提示词的命令 |
+|---|---|
+| 找出整个项目的性能瓶颈并优化 | `cargo reins prompt optimize` |
+| 只改指定的源文件或目录 | `cargo reins prompt optimize --module src/export` |
+| 已知哪里慢，想对比几种优化方案 | `cargo reins prompt performance` |
+| 验收现有项目，保留源码不变 | `cargo reins prompt verify` |
+| 根据需求开发新的 Rust 项目 | `cargo reins prompt develop` |
+| 审查 AI 提交的改动，列出问题 | `cargo reins prompt review` |
+
+用 `cargo reins prompt --lang zh` 查看中文菜单。六套模板都能离线使用，项目还没初始化也能用。**`cargo reins prompt verify` 生成验收提示词，`cargo reins verify` 才会执行验收。** 生成提示词不会修改项目，也不会自动调用 AI。[查看模板](crates/cargo-reins/prompts/) · [设置性能目标](docs/performance.zh-CN.md)
+
 ### 用新项目跑通第一次验收
 
 在本仓库之外找一个空目录。下面用 Cargo 自带的 Hello World 做实验，已有项目请看[接入指南](docs/local.zh-CN.md)。
 
 ```sh
-cargo install cargo-reins --locked
 cargo new --bin --vcs git hello-reins
 cd hello-reins
 cargo reins init --dry-run

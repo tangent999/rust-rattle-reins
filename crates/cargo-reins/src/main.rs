@@ -25,6 +25,7 @@ mod manifest;
 mod metrics_l1;
 mod module_review;
 mod mutation;
+mod prompt;
 mod scope;
 mod specification;
 mod verify_l2;
@@ -212,6 +213,7 @@ fn print_help(opts: &Options) {
         println!(
             "cargo-reins {VERSION} · 本地 Rust 验收
 用法  cargo reins 命令 --lang zh [选项]
+  prompt     查看六种 AI 任务模板。用 prompt optimize [--module 路径] 生成英文提示词
   init       初始化。--dry-run 预览，-p 选择包，--module 路径 预览局部范围
   spec       查看要求、反例和证据缺口。--proposal 文件 比较提案，不修改基线
   inspect    --module 路径 [--test-filter 名称] [--caller 调用包] 局部检查
@@ -236,6 +238,7 @@ USAGE:
     cargo reins <COMMAND> [FLAGS]
 
 COMMANDS:
+    prompt        List six agent prompts or print one, e.g. prompt optimize [--module PATH]
     init          Initialize rust-rattle-reins in the current Rust project:
                     - Appends `forbid` lints to Cargo.toml
                     - Generates clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and Agent Skills
@@ -820,6 +823,9 @@ fn main() -> ExitCode {
     let mut args = raw.iter().peekable();
     if args.peek().is_some_and(|a| *a == "reins") {
         args.next();
+    }
+    if args.peek().is_some_and(|a| *a == "prompt") {
+        return prompt::run(args.skip(1).map(String::as_str), zh);
     }
     if args.peek().is_some_and(|a| {
         matches!(

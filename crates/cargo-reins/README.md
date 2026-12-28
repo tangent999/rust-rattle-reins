@@ -25,6 +25,12 @@ cargo reins report
 
 A verify exit code of 0 means the selected scope passed. Code 1 means a check failed. Code 2 means verification is incomplete. Windows uses WSL for Kani. Windows GNU also uses it for coverage and mutation testing. Install matching CLI versions on both sides.
 
+## Give a coding agent a task
+
+Run `cargo reins prompt` to list [six built-in templates](https://github.com/tangent999/rust-rattle-reins/blob/main/README.md#agent-prompts). Try `cargo reins prompt optimize --module src/export`, copy the output into your agent and add your workload and performance target. Omit `--module src/export` to optimize the whole project. Use `performance` for a known hot path, `develop` for a new project and `review` to inspect changes.
+
+The templates work offline before initialization. `cargo reins prompt verify` prints a task in English. To run verification yourself, use `cargo reins verify`.
+
 ## Project guides
 
 - [Choose packages or inspect a module](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/acceptance.md). Use `inspect` during development, then verify the complete selected scope.

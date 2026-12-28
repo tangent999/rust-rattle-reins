@@ -6,6 +6,7 @@
 
 | Goal | Guide | What you'll have at the end |
 |---|---|---|
+| Give a coding agent a concrete task | [Agent prompts](../README.md#agent-prompts) | A ready-to-paste prompt for optimization, verification, development or review |
 | Try Reins without changing an existing project | [Run the greeting example](../README.md#quick-start) | A passing build and a reproducible output mismatch |
 | Adopt it in an existing workspace | [Local setup](local.md) | A reviewed package list, toolchain and baseline |
 | Check one module and its callers | [Module inspection](acceptance.md#inspect-a-module) | A list of affected files and targeted test results |

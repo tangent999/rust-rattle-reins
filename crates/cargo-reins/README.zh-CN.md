@@ -25,6 +25,12 @@ cargo reins report --lang zh
 
 只有 verify 返回 0 才表示所选范围通过。1 表示失败，2 表示未完成。Windows 使用 WSL 执行 Kani。GNU 目标也通过 WSL 执行覆盖率与变异测试。两边的 CLI 版本须一致。
 
+## 给 AI 布置任务
+
+运行 `cargo reins prompt --lang zh` 查看[六套内置提示词模板](https://github.com/tangent999/rust-rattle-reins/blob/main/README.zh-CN.md#给-ai-的提示词模板)。试试 `cargo reins prompt optimize --module src/export`，把输出复制给 AI，再补充你的样本和性能目标。去掉 `--module src/export` 就是优化整个项目。已知性能瓶颈可以选 `performance`，开发新项目选 `develop`，审查改动选 `review`。
+
+模板支持离线使用，无需先初始化项目。`cargo reins prompt verify` 生成英文提示词。要自己执行验收，请运行 `cargo reins verify`。
+
 ## 项目接入
 
 - [选择包或检查单个模块](https://github.com/tangent999/rust-rattle-reins/blob/main/docs/acceptance.zh-CN.md)。使用 `inspect` 定向检查，交付时仍需完整验收。

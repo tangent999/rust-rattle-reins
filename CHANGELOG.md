@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.5.2 · Prompts for coding agents
+
+- Run `cargo reins prompt` to list six [agent prompts](README.md#agent-prompts). Optimize a project or module, tune a hot path, verify a project, start a new one or review changes.
+- Generate English Markdown offline without initialization, Python or a model connection. Use `--lang zh` for Chinese help. Invalid module paths fail without printing a broader task.
+- Only the `cargo-reins` CLI changes. Existing projects can keep their policies and baselines.
+
 ## 0.5.1
 
 - Generate only English agent guidance in both CLI languages. Existing user files remain untouched during normal initialization.

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-description = "Cross-platform compile-time AI governance supervisor (`cargo reins init` / `verify` / `audit` / `lock`) inspired by anthropics/rattle."
+description = "Local Rust acceptance checks for AI-generated code, with package scopes, release tests, coverage and optional Kani and Verus integration."
 keywords = ["cargo", "clippy", "verification", "ai", "contracts"]
 categories = ["development-tools::cargo-plugins", "development-tools::testing"]
 

@@ -13,42 +13,47 @@ This reference tells AI coding agents and maintainers **how to use `rust-rattle-
 Requires Rust **1.88+** with `clippy` and `rustfmt`. Works natively on Windows, macOS, and Linux (`x86-64` and `ARM64`).
 
 ```sh
-# Install from GitHub (or crates.io once published)
-cargo install --git https://github.com/tangent999/rust-rattle-reins cargo-reins
+cargo install cargo-reins --version 0.3.0 --locked
+cargo reins --version
 
-# Bootstrap an existing single-crate or Cargo workspace repository
+# In a local Git project, preview before applying. Skip init when upgrading.
 cd your-rust-project
-cargo reins init      # Appends forbid lints, creates clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and skills/
-cargo reins lock      # Human-owned: creates reins.lock v3 (SHA-256 + [tests] + [kani] + [verus])
-cargo reins verify    # Runs development gates, release tests, required L1/L2/L3 tools and delivery checks
+cargo reins init --dry-run
+cargo reins init
+cargo reins doctor
+# Only the owner may approve the scope, run cargo reins lock and commit the baseline.
+# Continue after approval and commit.
+cargo reins check
+cargo reins verify
+cargo reins report
 ```
+
+For Windows projects with WSL gates, install the same CLI version in WSL.
+When upgrading from 0.2.x, preserve custom instructions and review all lock
+changes including Cargo.lock and any reins-acceptance.toml. Use check for fast
+feedback. A local verify runs the required tools and Release regression.
 
 ### 1.2 Adding Companion Crates to Your Workspace
 
-Choose only the crates required by each member's target tier:
+For contract attributes, run `cargo add reins-contracts@0.3.0` in the target
+member. This brings in the matching macros by default.
+
+For L3, match vstd to the selected Verus release. Use the optional
+reins-proved-ops dependency only inside a governed L3 kernel.
 
 ```toml
-# L1 / L2 crates (function contracts, invariant!, compile_assert!, NonEmptySlice, BoundedUsize)
 [dependencies]
-reins-contracts = { git = "https://github.com/tangent999/rust-rattle-reins", package = "reins-contracts" }
-
-# L3 Verus kernel crates (unbounded deductive proofs)
-[dependencies]
-vstd = "0.0.0-2026-12-20-0236"   # Must match your pinned Verus release
-
-# L3+ Zero-Check kernel crates (ONLY permitted in L3 crates; enforced by P3-G!)
-[dependencies]
-reins-proved-ops = { git = "https://github.com/tangent999/rust-rattle-reins", package = "reins-proved-ops" }
 vstd = "0.0.0-2026-12-20-0236"
+reins-proved-ops = "0.3.0"
 ```
 
 ### 1.3 Command Reference
 
 | Command | Tier | Runs On | What It Checks |
 |---|---|---|---|
-| `cargo reins verify` | Full acceptance | Windows / macOS / Linux | AST audit, manifest/rustflags guard, `reins.lock` + git tamper check, L2/L3 static coverage, `fmt`, `clippy -D warnings`, tests (`--include-ignored`), doc-tests, `[tests]`/`[kani]`/`[verus]` inventory |
+| `cargo reins verify` | Full acceptance including Release and required proofs | Windows / macOS / Linux | AST audit, manifest/rustflags guard, `reins.lock` + git tamper check, L2/L3 static coverage, `fmt`, `clippy -D warnings`, tests (`--include-ignored`), doc-tests, `[tests]`/`[kani]`/`[verus]` inventory |
 | `cargo reins check --ci --base origin/main` | CI Trust Anchor | CI runners | Rejects `--allow-spec-edit`; also fails if protected files or `reins.lock` differ from `origin/main` |
-| `cargo reins audit` | Full acceptance | All OSes | Fast static checks only (no compile/test) |
+| `cargo reins audit` | Static only | All OSes | Fast static checks only (no compile/test) |
 | `cargo reins coverage` | L1 | Linux / macOS / Windows MSVC | `cargo-llvm-cov` governed `src/` line & region coverage vs `[l1]` thresholds |
 | `cargo reins mutants [--in-diff <file>]` | L1 | All OSes | `cargo-mutants` kill-score vs `[l1].min_mutation_score` (skips L3 `verus!` blocks) |
 | `cargo reins kani` | L2 | Linux / macOS / WSL2 | `cargo kani -Z function-contracts -Z stubbing --tests` |
@@ -192,7 +197,7 @@ also_require_kani = false            # Set true only if an L3 crate must ALSO ru
    [dependencies]
    vstd = "0.0.0-2026-12-20-0236"
    # Optional for L3+ zero-check speed:
-   reins-proved-ops = { git = "https://github.com/tangent999/rust-rattle-reins", package = "reins-proved-ops" }
+   reins-proved-ops = "0.3.0"
 
    [lints.rust]
    unsafe_code = "forbid"
@@ -351,12 +356,12 @@ cargo run --release --package reins-metrics --bin throughput_bench
 
 ## 4. CI Trust-Anchor Setup (GitHub Actions + `CODEOWNERS`)
 
-Local `cargo reins verify` gives fast iteration; **protected CI + `CODEOWNERS` + `reins.lock`** is the actual enforcement anchor.
+Use `cargo reins check` during development and `cargo reins verify` for local acceptance. Protected CI and code owner review can add independent enforcement.
 
 1. Add `.github/CODEOWNERS` protecting:
    `/Cargo.toml`, `/Cargo.lock`, `/clippy.toml`, `/mutants.toml`, `/.reins.toml`, `/reins.lock`, `/rust-toolchain.toml`, `/.cargo/`, `/.github/`, `/**/Cargo.toml`, `/**/build.rs`, `/**/spec_*.rs`, and any local TCB/governance crates (`/crates/reins-proved-ops/`, `/crates/reins-contracts/`, `/crates/cargo-reins/`).
 2. Enable GitHub Branch Protection on `main` requiring PRs, Code Owner review, and required status checks for:
-   - `cargo reins verify --ci` (Linux / macOS / Windows)
+   - `cargo reins check --ci` (Linux / macOS / Windows)
    - `cargo reins coverage` & `cargo reins mutants` (if L1+ crates exist)
    - `cargo reins kani` (if L2 crates exist)
    - `cargo reins verus` (MANDATORY for any L3 / L3+ crate, especially if depending on `reins-proved-ops`!)

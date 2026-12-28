@@ -1,5 +1,10 @@
 # Local delivery with Reins
 
+Install with `cargo install cargo-reins --version 0.3.0 --locked`.
+Confirm `cargo reins --version` outside the Reins repository. Install the same
+version in WSL when using WSL gates. For an existing 0.2.x baseline, review
+the migration and preserve user files. Never rerun init to bypass a failure.
+
 Read the project's AGENTS.md first. Run commands at the Cargo root. Use a local Git
 checkout. A remote and GitHub Actions are optional. Human approval owns the scope,
 test oracle, rules, trusted primitives and baseline.

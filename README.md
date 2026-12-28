@@ -1,17 +1,61 @@
 # rust-rattle-reins
 
-> **Local acceptance (current branch)** — See [the delivery workflow](skills/rust-rattle-reins/references/local-delivery.md) and [Chinese guide](docs/local.zh-CN.md).
-> Use **cargo reins check** during development and **cargo reins verify** for actual tiered verification, Release tests and delivery.
-> Earlier v0.2.2 measurements and zero-check descriptions below are historical. Public memory preconditions now remain active in Release.
-> Independent baseline comparison does not isolate same-user permissions.
+[简体中文](README.zh-CN.md) · [Threat model](THREAT_MODEL.md)
 
-[中文说明 (README.zh-CN.md)](README.zh-CN.md) | [Threat Model (THREAT_MODEL.md)](THREAT_MODEL.md)
+Reins checks AI-generated Rust code locally. Start with compiler rules,
+source audits and tests. Add coverage, mutation testing, Kani contracts
+or Verus proofs for the packages that need them.
 
-**Tiered Assurance Framework (L0–L3) and CI-anchored supervision for AI-generated Rust — adapting the formal-engineering workflow of Anthropic's [Rattle](https://github.com/anthropics/rattle) into standard, cross-platform Cargo/Rust.**
+## Install 0.3.0 with Cargo
 
-> **Positioning (Honest Scope)**: `rust-rattle-reins` brings Rattle's engineering discipline into standard Cargo in progressive **Assurance Levels**: **L0** hardened compile-time guardrails + AST/lock/CI anti-cheating, **L1** unified property testing (`bolero`) + source coverage (`cargo-llvm-cov`) + mutation testing (`cargo-mutants`), **L2** bounded formal verification via Kani native function contracts (`#[reins::requires]` / `#[reins::ensures]` / `#[kani::proof_for_contract]`), and **L3** unbounded deductive functional correctness proofs via **Verus** (`verus!`, `--no-cheating`) for small critical kernels. Local `cargo reins verify` gives fast feedback; **protected CI + `.github/CODEOWNERS` + `reins.lock` (v3)** form the trust anchor. See [`THREAT_MODEL.md`](THREAT_MODEL.md).
+Use Rust 1.88 or newer, rustfmt, Clippy and a local Git repository.
+L0 works without Python, proof tools or a GitHub remote. Run these commands
+in your own project. The Reins repository defines a Cargo alias that selects
+its development build.
 
----
+```sh
+cargo install cargo-reins --version 0.3.0 --locked
+cargo reins --version
+```
+
+### First use
+
+Save any existing work. Preview changes before applying them at the Cargo
+root. To select packages, add `-p exporter -p geometry` to both init
+commands, substituting your actual package names.
+
+```sh
+cargo reins init --dry-run
+cargo reins init
+cargo reins doctor
+```
+
+Have the owner review the scope, assurance levels and examples before running
+`cargo reins lock`. Inspect the diff and commit the approved files and lock to
+the local Git repository. Upgrading from 0.2.x? Review the [migration notes](CHANGELOG.md)
+before updating an existing baseline.
+
+### Each delivery
+
+```sh
+cargo reins check
+cargo reins verify
+cargo reins report
+```
+
+Use `check` during development. Final `verify` adds release tests, the required
+coverage, mutation and proof tools for the selected packages, and configured
+delivery examples. `report` rechecks the latest result and file hashes.
+Check the package scope first. Verification and reporting return 0 for success,
+1 for failure and 2 for incomplete evidence.
+
+[Agent workflow](skills/rust-rattle-reins/references/local-delivery.md) · [中文指南](docs/local.zh-CN.md) · [Release notes](CHANGELOG.md)
+
+## Historical design and performance data for 0.2.2
+
+The following sections document the previous release. In 0.3.0 public
+primitives check preconditions in Release, `proved_unreachable` was removed,
+and zero-check performance must be measured for the target binary.
 
 ## Assurance Roadmap (From Guardrail to Unbounded Proof)
 
@@ -90,49 +134,6 @@
 | [`tests/metrics/src/bin/red_team_bypass.rs`](tests/metrics/src/bin/red_team_bypass.rs) | Live 36-attack Red-Team AI bypass regression suite (`M01`–`M36`, covering E1–E6, E2-B, P2-A..E & P3-A..G) |
 | [`tests/metrics/src/bin/throughput_bench.rs`](tests/metrics/src/bin/throughput_bench.rs) | Multi-round (11 rounds/run) Release throughput benchmark (Oracle vs L0/L2 vs L3 Checked vs L3+ Zero-Check) |
 | [`tests/regression/tests/release_regression.rs`](tests/regression/tests/release_regression.rs) | Release regression suite (golden wire format across Oracle/L2/L3, contract checks, skill/template sync) |
-
----
-
-## Quick Start
-
-Requires Rust **1.88+** (with `clippy` and `rustfmt`).
-
-### Option 1: Adopt in ANY Existing Rust Project
-
-```sh
-cargo install --git https://github.com/tangent999/rust-rattle-reins cargo-reins
-
-cd your-rust-project
-cargo reins init          # Injects `forbid` lints, clippy.toml, .reins.toml, AGENTS.md, CLAUDE.md, and AI Skills
-cargo reins lock          # Generates `reins.lock` (SHA-256 + test & Kani harness inventory)
-git add -A && git commit -m "chore: initialize rust-rattle-reins"
-cargo reins verify        # Run the fast L0 + static L2 supervision pipeline locally
-```
-
-### Option 2: Run All L0 / L1 / L2 / L3 Gates Inside This Repository
-
-```sh
-# 1. Fast cross-platform supervision (L0 + static L2/L3 contract & Verus coverage)
-cargo reins verify
-
-# 2. L1 source coverage gate (requires `llvm-tools-preview` + `cargo-llvm-cov`)
-cargo reins coverage
-
-# 3. L1 mutation testing gate (requires `cargo-mutants`)
-cargo reins mutants
-
-# 4. L2 Kani formal verification (Linux / macOS / WSL2; requires `kani-verifier`)
-cargo reins kani
-
-# 5. L3 Verus unbounded deductive proofs (Windows / macOS / Linux; requires `cargo-verus`)
-cargo reins verus
-
-# 6. Live 36-attack Red-Team regression + Multi-round Release throughput benchmark
-cargo reins metrics
-
-# 7. Release regression suite
-cargo reins regression
-```
 
 ---
 

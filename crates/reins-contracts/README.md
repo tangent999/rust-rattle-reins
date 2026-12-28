@@ -4,6 +4,12 @@ Cross-platform `#![no_std]` function contract attributes (`#[reins::requires]`, 
 
 Part of [`rust-rattle-reins`](https://github.com/tangent999/rust-rattle-reins), conceptually inspired by Anthropic's [Rattle](https://github.com/anthropics/rattle) (Apache-2.0).
 
+## Cargo installation
+
+Run `cargo add reins-contracts@0.3.0` in the target package. The default
+features include the attribute macros. For the separate supervision CLI use
+`cargo install cargo-reins --version 0.3.0 --locked`.
+
 ## Usage
 
 ```rust

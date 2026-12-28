@@ -1,14 +1,45 @@
 # rust-rattle-reins
 
-> **当前分支请先读[本地验收指南](docs/local.zh-CN.md)**。日常开发用 cargo reins check，完整验收用 cargo reins verify，查看结果用 cargo reins report。支持局部包接入，无需远程 CI。下文 v0.2.2 的性能与零检查描述是历史数据。公开原语在 Release 下也保留安全检查，不保证检查全部消除。
+[English](README.md) · [威胁模型](THREAT_MODEL.md)
 
-[English README](README.md) | [威胁模型 (THREAT_MODEL.md)](THREAT_MODEL.md)
+用一条命令验收 AI 编写的 Rust 代码。先从编译规则、源码审计和测试开始，需要更强保证时再给指定包增加覆盖率、变异测试、Kani 有界验证或 Verus 演绎证明。
 
-**面向 AI 生成 Rust 代码的分级保障框架（L0–L3）与 CI 信任锚点——将 Anthropic [Rattle](https://github.com/anthropics/rattle) 的工程方法论引入标准、跨平台的 Cargo / Rust 生态。**
+## 用 Cargo 安装 0.3.0
 
-> **项目定位（如实说明）**：`rust-rattle-reins` 按渐进式 **保障等级（Assurance Levels）** 将 Rattle 工程纪律引入标准 Cargo 生态：**L0** 强化编译期护栏 + AST/哈希锁/CI 防作弊，**L1** 统一属性测试（`bolero`）+ 源码覆盖率（`cargo-llvm-cov`）+ 变异测试（`cargo-mutants`），**L2** 对接 Kani 原生函数契约（`#[reins::requires]` / `#[reins::ensures]` / `#[kani::proof_for_contract]`）实现有界输入无 panic 与契约证明，**L3** 针对核心小内核引入 **Verus** 无界演绎证明（`verus!`、`--no-cheating`）对**全体输入长度**证明功能正确性与往返定理。本地 `cargo reins verify` 提供快速反馈，真正的信任锚点在受保护分支的 CI + `.github/CODEOWNERS` + `reins.lock`（v3）。详见 [`THREAT_MODEL.md`](THREAT_MODEL.md)。
+准备本地 Git 仓库、Rust 1.88 或更高版本、Clippy 和 rustfmt。只用 L0 无需安装 Python、证明工具或配置 GitHub。请在自己的项目目录执行，Reins 源码仓库有指向开发版的 Cargo 别名。
 
----
+```sh
+cargo install cargo-reins --version 0.3.0 --locked
+cargo reins --version
+```
+
+### 首次接入
+
+先保存已有改动，在目标项目根目录预览。只选两个包时，给下面两条 init 命令都加上 `-p exporter -p geometry`，换成你自己的包名。
+
+```sh
+cargo reins init --dry-run
+cargo reins init
+cargo reins doctor
+```
+
+由人确认检查范围、等级和业务要求，再运行 `cargo reins lock`，审阅文件差异并把基线和项目文件提交到本地 Git。已有 0.2.x 项目请先读[迁移说明](docs/local.zh-CN.md)，不要重复初始化或直接覆盖原锁。
+
+### 每次 AI 交付
+
+```sh
+cargo reins check
+cargo reins verify
+cargo reins report
+```
+
+开发中运行 `check`。交付前用 `verify` 自动执行 Release 测试、相应等级的覆盖率、变异测试、Kani 或 Verus，以及已配置的交付案例。`report` 复查最近一次结果和文件摘要。退出码 0 表示通过，1 表示不通过，2 表示未完成。查看结果时先看包名和等级。
+
+[完整中文指南](docs/local.zh-CN.md) · [Agent 操作说明](skills/rust-rattle-reins/references/local-delivery.md) · [升级变化](CHANGELOG.md)
+
+## 0.2.2 历史设计与实测数据
+
+下列章节保留旧版设计及实测数据。0.3.0 的公开原语在 Release 下保留安全检查，已移除 `proved_unreachable`，具体消除了哪些检查需依据目标程序的机器码判断。
 
 ## 分级保障路线图（从护栏演进到无界演绎证明）
 
@@ -36,35 +67,6 @@
    - [`reins-contracts`](crates/reins-contracts/src/lib.rs) + [`reins-contracts-macros`](crates/reins-contracts-macros/src/lib.rs) 提供 `#[reins::requires]`、`#[reins::ensures]`（支持 `old(...)`）与 `#[reins::modifies]`。
 5. **静默 Fallback 审查与自动埋虫测试（L1）& 全平台三方库零修改接入**
    - `cargo reins coverage`（`cargo-llvm-cov`）与 `cargo reins mutants`（`cargo-mutants`）；支持 Windows / macOS / Linux（x86-64 / ARM64），L0–L2 MSRV Rust 1.88+。
-
----
-
-## 快速上手
-
-环境要求：Rust **1.88+**（默认 `rustup` 安装自带 `clippy` 与 `rustfmt`；运行 `cargo reins verus` 需官方 Verus 预编译包）。
-
-```sh
-# 1. 快速跨平台监管门禁（L0 6 道门禁 + L2/L3 静态契约与 Verus 覆盖率审计）
-cargo reins verify
-
-# 2. L1 源码覆盖率门禁（需 llvm-tools-preview + cargo-llvm-cov）
-cargo reins coverage
-
-# 3. L1 变异测试门禁（需 cargo-mutants）
-cargo reins mutants
-
-# 4. L2 Kani 形式化函数契约验证（Linux / macOS / WSL2；需 kani-verifier）
-cargo reins kani
-
-# 5. L3 Verus 无界演绎证明（Windows / macOS / Linux；需官方 cargo-verus）
-cargo reins verus
-
-# 6. 本地运行 36 项红队绕过回归 + 多轮 Release 吞吐评测（Oracle vs L0/L2 vs L3 vs L3+ 零检查）
-cargo reins metrics
-
-# 7. 运行发版回归测试套件
-cargo reins regression
-```
 
 ---
 

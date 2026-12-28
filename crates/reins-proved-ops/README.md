@@ -5,6 +5,12 @@ Release builds retain assertions for memory safety, arithmetic and capacity.
 An invalid direct call can panic. Downstream projects should use the checked
 kernel API. The former generic proved_unreachable function has been removed.
 
+## Cargo installation
+
+Only in a governed L3 kernel, use `cargo add reins-proved-ops@0.3.0`.
+Match the vstd and Verus versions to the kernel. Review any callers of
+the removed `proved_unreachable` before upgrading from 0.2.x.
+
 ## Trust Model (`P3-G`)
 
 - Protected by `reins.lock` (v3) and `.github/CODEOWNERS`.
@@ -19,7 +25,7 @@ kernel API. The former generic proved_unreachable function has been removed.
 ## Primitive Summary
 
 - **Checked primitive entry points**: `slice_get_unchecked`, `slice_set_unchecked`, `array_get_unchecked`, `array_set_unchecked`
-- **Unaligned unaligned word loads**: `slice_read_u32_le_unchecked`, `slice_read_u64_le_unchecked`
+- **Unaligned word loads**: `slice_read_u32_le_unchecked`, `slice_read_u64_le_unchecked`
 - **Capacity-tracked zero-zero-fill buffer (`ProvedBuf<T>`)**: `with_capacity`, `ensure_spare`, `len`, `is_empty`, `as_slice`, `get_unchecked`, `push_unchecked`, `push2_unchecked`, `extend_from_subslice_unchecked`, `extend_tag_and_subslice_unchecked`, `extend_repeat_unchecked`, `extend_from_within_unchecked`, `into_vec`
 
 ## Minimal L3+ Usage Example

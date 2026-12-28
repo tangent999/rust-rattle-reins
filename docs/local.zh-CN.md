@@ -1,8 +1,26 @@
 # 本地验收使用指南
 
+## 用 Cargo 安装 0.3.0
+
+准备本地 Git 仓库、Rust 1.88 或更高版本、Clippy 和 rustfmt。只用 L0 无需安装 Python、证明工具或配置 GitHub。请在自己的项目目录执行，Reins 源码仓库有指向开发版的 Cargo 别名。
+
+```sh
+cargo install cargo-reins --version 0.3.0 --locked
+cargo reins --version
+```
+
+首次接入请看下方“给其他项目接入”。Windows 需要通过 WSL 执行 Kani 等检查时，请在 WSL 内也执行相同的安装命令。Cargo 安装的命令已内嵌辅助脚本和 Agent 模板，无需单独下载 exe、cmd 或源码。L1 以上根据 doctor 的结果准备外部工具。
+
+## 从 0.2.x 升级
+
+1. 在目标项目外运行上述安装命令，确认 `cargo reins --version` 输出 0.3.0。进入原项目执行 `cargo reins doctor`，核对包、等级和工具。
+2. 保留已有配置和 Agent 文件，手动对照[新版 Agent 指南](../skills/rust-rattle-reins/references/local-delivery.md)。开发循环改用 `cargo reins check`。旧版 verify 只完成开发检查。
+3. 检查 Cargo.lock、可选的 reins-acceptance.toml 和受保护文件。若使用底层库，升级前移除对 proved_unreachable 的调用并处理不可达分支。按需更新依赖版本，复测 Release 性能。
+4. 确认原有测试和证明入口完整。由人批准基线变更，运行 `cargo reins lock`，对照差异并提交。随后执行完整验收。保留原提交和旧锁以便复查。
+
 ## 我只想看看结果
 
-在已经初始化、有本地 Git 记录的项目根目录运行。使用本分支构建的工具，旧版 0.2.2 的 verify 仍是快速检查。
+在已经初始化、有本地 Git 记录的项目根目录运行。
 
 ```sh
 cargo reins doctor
@@ -19,7 +37,7 @@ cargo reins report
 
 ## 给其他项目接入
 
-在本仓库运行 `cargo install --locked --path crates/cargo-reins`，或把单独构建的 cargo-reins 放入 PATH。目标项目先本地提交或备份。远程和 GitHub Actions 均为可选。
+安装一次 CLI 后即可在不同项目使用。目标项目先本地提交或备份。远程和 GitHub Actions 均为可选。
 
 ```sh
 # 新项目

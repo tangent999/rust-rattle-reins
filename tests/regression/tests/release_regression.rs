@@ -179,3 +179,17 @@ fn skills_and_templates_stay_in_sync() {
         );
     }
 }
+
+#[test]
+fn standalone_kernel_oracle_matches_workspace_reference() -> std::io::Result<()> {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
+    let original = std::fs::read_to_string(crates.join("reins-demo/src/spec_oracle.rs"))?;
+    let packaged =
+        std::fs::read_to_string(crates.join("reins-verus-kernel/tests/common/spec_oracle.rs"))?;
+    if !original.lines().eq(packaged.lines()) {
+        return Err(std::io::Error::other(
+            "Packaged decoder oracle differs from reins-demo",
+        ));
+    }
+    Ok(())
+}

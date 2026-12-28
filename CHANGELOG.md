@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.3.1
+
+- The optional `reins-verus-kernel` library is available on crates.io for the first time.
+  Run `cargo add reins-verus-kernel@0.3.1` to use it. The demo, regression and metrics
+  packages remain workspace-only.
+- Interleave four independent lower bounds on one thread, preserving order
+  and first-match semantics. Short tails use the scalar algorithm.
+- Cache three-byte prefixes to reject hash collisions early. Bound the
+  two match windows before the word comparison loop. Public memory guards
+  and all previous proof obligations remain enabled.
+- Add golden wire vectors, duplicate and remainder cases, and a test that
+  checks the packaged test oracle against the workspace reference.
+- See [benchmark results](docs/performance-0.3.1.md) and [installation](docs/local.zh-CN.md).
+
 ## 0.3.0
 
 ### Install and migrate

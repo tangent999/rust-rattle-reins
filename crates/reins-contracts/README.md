@@ -6,9 +6,9 @@ Part of [`rust-rattle-reins`](https://github.com/tangent999/rust-rattle-reins), 
 
 ## Cargo installation
 
-Run `cargo add reins-contracts@0.3.0` in the target package. The default
+Run `cargo add reins-contracts@0.3.1` in the target package. The default
 features include the attribute macros. For the separate supervision CLI use
-`cargo install cargo-reins --version 0.3.0 --locked`.
+`cargo install cargo-reins --version 0.3.1 --locked`.
 
 ## Usage
 

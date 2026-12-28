@@ -633,10 +633,9 @@ impl VerifiedSortedVec {
         out
     }
 
-    /// L3+ Verus Proved Zero-Check **branchless (`cmov`)** batch binary search
-    /// (`lower_bound`): replaces unpredictable conditional jumps with branchless
-    /// midpoint updates AND eliminates every bounds check on `data[mid]`,
-    /// `queries[qi]`, and output `Vec` capacity via `slice_get_unchecked` + `ProvedBuf<usize>`.
+    /// Compute four independent lower bounds in parallel within one thread.
+    /// Each lane narrows the same search width around a different base.
+    /// Output order and the first equal position are preserved for duplicates.
     pub fn batch_lower_bound_zero_check(&self, queries: &[u64]) -> (out: Vec<usize>)
         ensures
             out@.len() == queries@.len(),
@@ -656,6 +655,101 @@ impl VerifiedSortedVec {
         let mut out: ProvedBuf<usize> = ProvedBuf::with_capacity(qlen);
         let mut qi: usize = 0;
 
+        while qlen - qi >= 4
+            invariant
+                0 <= qi <= qlen,
+                qlen == queries@.len(),
+                data@ == self.data@,
+                n == data@.len(),
+                spec_is_sorted(data@),
+                out@.len() == qi,
+                out.spec_cap() >= qlen,
+                forall|j: int|
+                    0 <= j < qi ==> spec_is_lower_bound(
+                        data@,
+                        queries@[j],
+                        #[trigger] out@[j] as nat,
+                    ),
+            decreases qlen - qi,
+        {
+            // Interleave independent probes so the CPU can overlap cache misses.
+            let mut bases = [0usize; 4];
+            let mut size = n;
+            while size > 1
+                invariant
+                    qi + 4 <= qlen,
+                    qlen == queries@.len(),
+                    n == data@.len(),
+                    spec_is_sorted(data@),
+                    forall|j: int| 0 <= j < 4 ==> {
+                        let base = (#[trigger] bases@[j]) as int;
+                        &&& base + size <= n
+                        &&& forall|k: int| 0 <= k < base ==> data@[k] < queries@[qi + j]
+                        &&& forall|k: int| base + size <= k < n ==> data@[k] >= queries@[qi + j]
+                    },
+                decreases size,
+            {
+                let half = size / 2;
+                let mut lane: usize = 0;
+                while lane < 4
+                    invariant
+                        qi + 4 <= qlen,
+                        qlen == queries@.len(),
+                        n == data@.len(),
+                        spec_is_sorted(data@),
+                        lane <= 4,
+                        size > 1,
+                        half == size / 2,
+                        forall|j: int| 0 <= j < 4 ==> {
+                            let base = (#[trigger] bases@[j]) as int;
+                            let width = if j < lane { size - half } else { size as int };
+                            &&& base + width <= n
+                            &&& forall|k: int| 0 <= k < base ==> data@[k] < queries@[qi + j]
+                            &&& forall|k: int| base + width <= k < n ==> data@[k] >= queries@[qi + j]
+                        },
+                    decreases 4 - lane,
+                {
+                    let base = bases[lane];
+                    let mid = base + half;
+                    let target = queries[qi + lane];
+                    bases[lane] = proved_select_unpredictable(data[mid] < target, mid, base);
+                    lane += 1;
+                }
+                size -= half;
+            }
+            let mut lane: usize = 0;
+            while lane < 4
+                invariant
+                    qi + 4 <= qlen,
+                    qlen == queries@.len(),
+                    n == data@.len(),
+                    spec_is_sorted(data@),
+                    size <= 1,
+                    lane <= 4,
+                    out@.len() == qi + lane,
+                    out.spec_cap() >= qlen,
+                    forall|j: int| 0 <= j < 4 ==> {
+                        let base = (#[trigger] bases@[j]) as int;
+                        &&& base + size <= n
+                        &&& forall|k: int| 0 <= k < base ==> data@[k] < queries@[qi + j]
+                        &&& forall|k: int| base + size <= k < n ==> data@[k] >= queries@[qi + j]
+                    },
+                    forall|j: int| 0 <= j < qi + lane ==> spec_is_lower_bound(
+                        data@, queries@[j], #[trigger] out@[j] as nat,
+                    ),
+                decreases 4 - lane,
+            {
+                let mut base = bases[lane];
+                if size == 1 && data[base] < queries[qi + lane] {
+                    base += 1;
+                }
+                out.push_unchecked(base);
+                lane += 1;
+            }
+            qi += 4;
+        }
+
+        // Scalar tail for short batches and the last one to three queries.
         while qi < qlen
             invariant
                 0 <= qi <= qlen,
@@ -688,7 +782,6 @@ impl VerifiedSortedVec {
                 let half = size / 2;
                 let mid = proved_add(base, half);
                 let val = *slice_get_unchecked(data, mid);
-                // Branchless conditional move (`cmov`): zero branch mispredictions AND zero bounds checks.
                 base = proved_select_unpredictable(val < target, mid, base);
                 size = proved_sub(size, half);
             }

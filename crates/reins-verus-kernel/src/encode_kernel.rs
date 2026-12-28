@@ -12,9 +12,8 @@
 //!   `input@[0..pending_start]` within `2 * pending_start` bytes.
 
 use reins_proved_ops::{
-    ProvedBuf, array_get_unchecked, array_set_unchecked, proved_add, proved_sub,
-    proved_u32_to_usize, proved_usize_to_u8, slice_get_unchecked, slice_read_u32_le_unchecked,
-    slice_read_u64_le_unchecked,
+    ProvedBuf, array_get_unchecked, array_set_unchecked, proved_u32_to_usize, proved_usize_to_u8,
+    slice_get_unchecked, slice_read_u32_le_unchecked, slice_read_u64_le_unchecked,
 };
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -785,45 +784,55 @@ pub fn round_trip_verified(input: &[u8]) -> (res: Result<Vec<u8>, DecodeError>)
 // ==============================================================================
 
 impl HashWindowHeuristic {
-    /// Zero-bounds-check match proposal using single-instruction 32-bit word hash
-    /// (`slice_read_u32_le_unchecked`) and unchecked stack hash-table indexing
-    /// (`array_get_unchecked` / `array_set_unchecked`).
+    /// Record a candidate even when its three-byte key rejects a collision.
+    /// The emitter still validates the full match before writing anything.
     #[inline(always)]
     fn propose_and_record_zero_check(
         &mut self,
+        keys: &mut [u32; HASH_TABLE_SIZE],
         input: &[u8],
         pos: usize,
     ) -> (prop: Option<(usize, usize)>)
         requires
             pos < input@.len(),
     {
-        let remaining = proved_sub(input.len(), pos);
+        let remaining = input.len() - pos;
         if remaining < MIN_MATCH_LEN {
             return None;
         }
-        let slot_idx: usize = if remaining >= 4 {
+        let (slot_idx, key) = if remaining >= 4 {
             let word = slice_read_u32_le_unchecked(input, pos);
-            let mixed: u32 = (word & 0x00FF_FFFFu32).wrapping_mul(0x1E35_A7BDu32);
+            let prefix = word & 0x00FF_FFFFu32;
+            let mixed: u32 = prefix.wrapping_mul(0x1E35_A7BDu32);
             let top: u8 = ((mixed >> 24) & 0xFFu32) as u8;
-            usize::from(top)
+            (usize::from(top), prefix)
         } else {
             let b0 = *slice_get_unchecked(input, pos);
-            let b1 = *slice_get_unchecked(input, proved_add(pos, 1));
-            let b2 = *slice_get_unchecked(input, proved_add(pos, 2));
-            Self::hash3(b0, b1, b2)
+            let b1 = *slice_get_unchecked(input, pos + 1);
+            let b2 = *slice_get_unchecked(input, pos + 2);
+            (Self::hash3(b0, b1, b2), 0u32)
         };
 
         let prev_plus_one = *array_get_unchecked(&self.head, slot_idx);
-        array_set_unchecked(&mut self.head, slot_idx, proved_add(pos, 1));
+        array_set_unchecked(&mut self.head, slot_idx, pos + 1);
 
+        // A match needs at least three equal bytes. The last three bytes
+        // use hash3 and bypass the key cache (no fourth byte to read).
+        if remaining >= 4 {
+            let previous_key = keys[slot_idx];
+            keys[slot_idx] = key;
+            if previous_key != key {
+                return None;
+            }
+        }
         if prev_plus_one == 0 {
             return None;
         }
-        let prev_pos = proved_sub(prev_plus_one, 1);
+        let prev_pos = prev_plus_one - 1;
         if prev_pos >= pos {
             return None;
         }
-        let distance = proved_sub(pos, prev_pos);
+        let distance = pos - prev_pos;
         if distance == 0 || distance > MAX_DISTANCE {
             return None;
         }
@@ -836,11 +845,11 @@ impl HashWindowHeuristic {
     }
 }
 
-/// Zero-check, zero-reallocation verified emitter backed by [`ProvedBuf<u8>`].
+/// Preallocated verified emitter backed by [`ProvedBuf<u8>`].
 ///
 /// Proves the tight capacity invariant `out@.len() <= pending_start + pending_start / 128`
 /// so a single pre-allocation of `input.len() + input.len() / 128 + 1` bytes
-/// eliminates EVERY capacity check and reallocation branch for the entire encode pass.
+/// is sufficient for the entire encode pass. Public buffer guards remain active.
 struct ZeroCheckEmitter<'a> {
     input: &'a [u8],
     pos: usize,
@@ -868,7 +877,7 @@ impl<'a> ZeroCheckEmitter<'a> {
             e.pos == 0,
             e.pending_start == 0,
     {
-        let max_cap: usize = proved_add(proved_add(input.len(), input.len() / 128), 1);
+        let max_cap: usize = input.len() + input.len() / 128 + 1;
         let out: ProvedBuf<u8> = ProvedBuf::with_capacity(max_cap);
         assert(input@.subrange(0, 0) =~= Seq::<u8>::empty());
         ZeroCheckEmitter {
@@ -881,7 +890,7 @@ impl<'a> ZeroCheckEmitter<'a> {
 
     /// Flushes all pending literal bytes into pre-reserved `ProvedBuf<u8>` spare
     /// capacity with zero bounds checks and zero capacity checks.
-    #[inline]
+    #[inline(always)]
     fn flush_literals(&mut self)
         requires
             old(self).inv(),
@@ -896,7 +905,7 @@ impl<'a> ZeroCheckEmitter<'a> {
             (final(self).pos == 0 <==> final(self).out@.len() == 0),
             final(self).out.spec_cap() >= final(self).input@.len() + final(self).input@.len() / 128 + 1,
     {
-        while proved_sub(self.pos, self.pending_start) >= MAX_LITERAL_RUN
+        while self.pos - self.pending_start >= MAX_LITERAL_RUN
             invariant
                 self.inv(),
                 self.input@ == old(self).input@,
@@ -922,13 +931,13 @@ impl<'a> ZeroCheckEmitter<'a> {
                     self.input@.len(),
                 );
             }
-            self.pending_start = proved_add(start, MAX_LITERAL_RUN);
+            self.pending_start = start + MAX_LITERAL_RUN;
         }
 
         if self.pending_start < self.pos {
             let start: usize = self.pending_start;
-            let chunk_len: usize = proved_sub(self.pos, start);
-            let tag: u8 = proved_usize_to_u8(proved_sub(chunk_len, 1));
+            let chunk_len: usize = self.pos - start;
+            let tag: u8 = proved_usize_to_u8(chunk_len - 1);
             let ghost prefix = self.out@;
             let ghost mid = self.input@.subrange(0, start as int);
             let ghost chunk = self.input@.subrange(start as int, (start + chunk_len) as int);
@@ -960,7 +969,7 @@ impl<'a> ZeroCheckEmitter<'a> {
             final(self).input@ == old(self).input@,
             final(self).pos == old(self).pos + 1,
     {
-        self.pos = proved_add(self.pos, 1);
+        self.pos += 1;
     }
 
     /// Validates an untrusted `(distance, max_len)` match proposal using
@@ -982,7 +991,7 @@ impl<'a> ZeroCheckEmitter<'a> {
         if distance == 0 || distance > MAX_DISTANCE || distance > self.pos {
             return None;
         }
-        let rem = proved_sub(self.input.len(), self.pos);
+        let rem = self.input.len() - self.pos;
         let limit0 = if max_len < MAX_MATCH_LEN {
             max_len
         } else {
@@ -993,14 +1002,20 @@ impl<'a> ZeroCheckEmitter<'a> {
             return None;
         }
 
-        let src_start = proved_sub(self.pos, distance);
+        let src_start = self.pos - distance;
+        // Bound both windows once. Distance can be shorter than the match,
+        // so the two read-only windows may overlap.
+        let prior = slice_subrange(self.input, src_start, src_start + limit);
+        let current = slice_subrange(self.input, self.pos, self.pos + limit);
         let mut matched: usize = 0;
         let mut diverged = false;
 
-        // Fast 8-byte unaligned word comparison loop (1 `mov` per slice, zero bounds checks).
-        while proved_add(matched, 8) <= limit
+        // Compare whole words, then handle at most seven trailing bytes.
+        while matched + 8 <= limit
             invariant
                 0 <= matched <= limit,
+                prior@ == self.input@.subrange(src_start as int, (src_start + limit) as int),
+                current@ == self.input@.subrange(self.pos as int, (self.pos + limit) as int),
                 limit <= MAX_MATCH_LEN,
                 1 <= distance <= self.pos,
                 src_start == self.pos - distance,
@@ -1011,10 +1026,14 @@ impl<'a> ZeroCheckEmitter<'a> {
                     ==> self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int],
             decreases limit - matched,
         {
-            let a = slice_read_u64_le_unchecked(self.input, proved_add(src_start, matched));
-            let b = slice_read_u64_le_unchecked(self.input, proved_add(self.pos, matched));
+            let a = slice_read_u64_le_unchecked(prior, matched);
+            let b = slice_read_u64_le_unchecked(current, matched);
             let ghost s1 = self.input@.subrange((src_start + matched) as int, (src_start + matched + 8) as int);
             let ghost s2 = self.input@.subrange((self.pos + matched) as int, (self.pos + matched + 8) as int);
+            proof {
+                assert(s1 =~= prior@.subrange(matched as int, (matched + 8) as int));
+                assert(s2 =~= current@.subrange(matched as int, (matched + 8) as int));
+            }
             let diff = a ^ b;
             if diff == 0 {
                 proof {
@@ -1029,7 +1048,7 @@ impl<'a> ZeroCheckEmitter<'a> {
                         }
                     };
                 }
-                matched = proved_add(matched, 8);
+                matched += 8;
             } else {
                 let tz: u32 = diff.trailing_zeros();
                 proof {
@@ -1047,7 +1066,7 @@ impl<'a> ZeroCheckEmitter<'a> {
                         }
                     };
                 }
-                matched = proved_add(matched, eq_bytes);
+                matched += eq_bytes;
                 diverged = true;
                 break;
             }
@@ -1057,6 +1076,8 @@ impl<'a> ZeroCheckEmitter<'a> {
             while matched < limit
                 invariant
                     0 <= matched <= limit,
+                    prior@ == self.input@.subrange(src_start as int, (src_start + limit) as int),
+                    current@ == self.input@.subrange(self.pos as int, (self.pos + limit) as int),
                     limit <= MAX_MATCH_LEN,
                     1 <= distance <= self.pos,
                     src_start == self.pos - distance,
@@ -1067,12 +1088,12 @@ impl<'a> ZeroCheckEmitter<'a> {
                         ==> self.input@[(src_start + m) as int] == #[trigger] self.input@[(self.pos + m) as int],
                 decreases limit - matched,
             {
-                let x = *slice_get_unchecked(self.input, proved_add(src_start, matched));
-                let y = *slice_get_unchecked(self.input, proved_add(self.pos, matched));
+                let x = *slice_get_unchecked(prior, matched);
+                let y = *slice_get_unchecked(current, matched);
                 if x != y {
                     break;
                 }
-                matched = proved_add(matched, 1);
+                matched += 1;
             }
         }
 
@@ -1082,9 +1103,9 @@ impl<'a> ZeroCheckEmitter<'a> {
 
         self.flush_literals();
 
-        let len_code: u8 = proved_usize_to_u8(proved_sub(matched, MIN_MATCH_LEN));
+        let len_code: u8 = proved_usize_to_u8(matched - MIN_MATCH_LEN);
         let tag: u8 = 0x80u8 | len_code;
-        let dist_code: u8 = proved_usize_to_u8(proved_sub(distance, 1));
+        let dist_code: u8 = proved_usize_to_u8(distance - 1);
 
         let ghost prefix = self.out@;
         let ghost mid = self.input@.subrange(0, self.pos as int);
@@ -1108,7 +1129,7 @@ impl<'a> ZeroCheckEmitter<'a> {
             );
         }
 
-        self.pos = proved_add(self.pos, matched);
+        self.pos += matched;
         self.pending_start = self.pos;
         Some(matched)
     }
@@ -1128,14 +1149,9 @@ impl<'a> ZeroCheckEmitter<'a> {
     }
 }
 
-/// Extreme-throughput L3+ Verus-proved zero-check encoder.
-///
-/// Proves exact lossless round-trip equivalence (`decode_spec(out@, input@.len()) == Ok(input@)`)
-/// while retaining `unsafe_code = "forbid"` in this kernel crate and eliminating:
-/// - Every `Vec` capacity check and reallocation branch via tight proved pre-allocation
-///   (`ProvedBuf<u8>` with exact upper bound `len + len/128 + 1`).
-/// - Every bounds check on `input` and the 256-entry hash table.
-/// - Every slice-construction and `try_from` check on 32-bit hash loads and 64-bit match comparisons.
+/// Preallocated LZ encoder with a three-byte collision filter and bounded match windows.
+/// The proof covers lossless decoding and the output size. The historical
+/// function name does not guarantee removal of machine-level checks.
 pub fn encode_zero_check(input: &[u8]) -> (out: Vec<u8>)
     ensures
         decode_spec(out@, input@.len()) == Ok(input@),
@@ -1151,6 +1167,8 @@ pub fn encode_zero_check(input: &[u8]) -> (out: Vec<u8>)
     }
 
     let mut heuristic = HashWindowHeuristic::new();
+    // One 24-bit prefix per hash slot, stored in 1 KiB of stack space.
+    let mut keys = [0u32; HASH_TABLE_SIZE];
     let mut emitter = ZeroCheckEmitter::new(input);
 
     while emitter.pos < input.len()
@@ -1160,17 +1178,17 @@ pub fn encode_zero_check(input: &[u8]) -> (out: Vec<u8>)
         decreases input@.len() - emitter.pos,
     {
         let cur_pos = emitter.pos;
-        let prop = heuristic.propose_and_record_zero_check(input, cur_pos);
+        let prop = heuristic.propose_and_record_zero_check(&mut keys, input, cur_pos);
         let emitted = match prop {
             Some((dist, max_len)) => emitter.try_emit_match(dist, max_len),
             None => None,
         };
 
         if let Some(_matched_len) = emitted {
-            let next_pos = proved_add(cur_pos, 1);
+            let next_pos = cur_pos + 1;
             if next_pos < emitter.pos {
                 let _: Option<(usize, usize)> =
-                    heuristic.propose_and_record_zero_check(input, next_pos);
+                    heuristic.propose_and_record_zero_check(&mut keys, input, next_pos);
             }
         } else {
             emitter.emit_literal();

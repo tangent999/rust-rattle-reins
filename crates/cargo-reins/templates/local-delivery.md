@@ -1,6 +1,6 @@
 # Local delivery with Reins
 
-Install with `cargo install cargo-reins --version 0.3.0 --locked`.
+Install with `cargo install cargo-reins --version 0.3.1 --locked`.
 Confirm `cargo reins --version` outside the Reins repository. Install the same
 version in WSL when using WSL gates. For an existing 0.2.x baseline, review
 the migration and preserve user files. Never rerun init to bypass a failure.
@@ -51,6 +51,11 @@ Use equal before and after values for invalid input that must preserve it.
 The per-case timeout_seconds defaults to 30 for the direct process.
 
 ## 4. Optimize within a fixed budget
+For existing LZ or batch search workloads consider the optional
+`cargo add reins-verus-kernel@0.3.1` library. Preserve the wire format and
+duplicate-key semantics. Benchmark the sorted-vector constructor separately
+from repeated lookups. CLI installation alone does not optimize application code.
+
 Measure first. Try algorithms, layout, buffering, branching, then approved
 proof-backed kernels. Avoid a new dependency unless it pays for itself. Use
 `cargo reins bench PLAN.toml --out RUN.json` (Python 3.11+). Supply programs

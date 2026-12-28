@@ -1,19 +1,19 @@
 [package]
 name = "reins-verus-kernel"
 version.workspace = true
-publish = false
+readme = "README.md"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Reference L3 Verus deductive-verification pilot kernel: unbounded mathematical proofs of LZ-style codec correctness, narrow-validator encoding, and round-trip theorem under --no-cheating."
+description = "Verus-verified Rust kernels for LZ compression, batch lower bounds, indexed operations and signed decimal conversion."
 
 [dependencies]
-reins-proved-ops = { path = "../reins-proved-ops" }
+reins-proved-ops = { version = "0.3.1", path = "../reins-proved-ops" }
 vstd = "0.0.0-2026-12-20-0236"
 
 [dev-dependencies]
-reins-demo = { path = "../reins-demo" }
+reins-contracts = { version = "0.3.1", path = "../reins-contracts" }
 
 [package.metadata.verus]
 verify = true

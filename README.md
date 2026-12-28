@@ -6,7 +6,7 @@ Reins checks AI-generated Rust code locally. Start with compiler rules,
 source audits and tests. Add coverage, mutation testing, Kani contracts
 or Verus proofs for the packages that need them.
 
-## Install 0.3.0 with Cargo
+## Install 0.3.1 with Cargo
 
 Use Rust 1.88 or newer, rustfmt, Clippy and a local Git repository.
 L0 works without Python, proof tools or a GitHub remote. Run these commands
@@ -14,9 +14,16 @@ in your own project. The Reins repository defines a Cargo alias that selects
 its development build.
 
 ```sh
-cargo install cargo-reins --version 0.3.0 --locked
+cargo install cargo-reins --version 0.3.1 --locked
 cargo reins --version
 ```
+
+### Using the optimized library
+
+To use the encoder and four-way batch search in your own code, run
+`cargo add reins-verus-kernel@0.3.1` in the target package. The CLI performs
+verification. Applications link the [kernel library](https://crates.io/crates/reins-verus-kernel/0.3.1)
+separately. Cargo consumers do not need a local proof toolchain to run the code.
 
 ### First use
 

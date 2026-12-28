@@ -479,7 +479,7 @@ pub(crate) fn run_l2_contract_coverage_audit(
             let unique_harnesses: BTreeSet<&str> =
                 harnesses.iter().map(|h| h.harness_name.as_str()).collect();
             println!(
-                "  OK ({} [{}]: {covered}/{total} `pub fn` contracted & proved [{:.1}% >= {:.1}%], {} Kani harness(es))",
+                "  OK ({} [{}]: {covered}/{total} `pub fn` contract + harness present (static only) [{:.1}% >= {:.1}%], {} Kani harness(es))",
                 member.name,
                 cfg.level_for(&member.name),
                 pct,

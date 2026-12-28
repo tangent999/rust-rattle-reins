@@ -720,7 +720,7 @@ pub(crate) fn run_l3_verus_coverage_audit(
 /// 1. Explicit `CARGO_VERUS` environment variable.
 /// 2. `cargo-verus` on `PATH`.
 /// 3. Local development extract under `<workspace>/target/tools/verus/verus-*/cargo-verus(.exe)`.
-fn find_cargo_verus_binary(root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_cargo_verus_binary(root: &Path) -> Option<PathBuf> {
     if let Ok(explicit) = env::var("CARGO_VERUS")
         && !explicit.trim().is_empty()
     {
@@ -847,6 +847,14 @@ pub(crate) fn run_verus_verification(ws: &WorkspaceInfo, cfg: &ReinsConfig) -> R
 
         let status = verus_command(&ws.root, &cargo_verus_bin)
             .args(args)
+            .env(
+                "CARGO_TARGET_DIR",
+                ws.root.join("target").join(format!(
+                    "reins-verus-{}-{}",
+                    std::process::id(),
+                    member.name
+                )),
+            )
             .status()
             .map_err(|err| {
                 format!(

@@ -445,6 +445,7 @@ impl ReinsConfig {
         for fixed in [
             "Cargo.toml",
             ".reins.toml",
+            "reins-acceptance.toml",
             LOCK_FILE_NAME,
             ".cargo/config.toml",
             ".cargo/config",
@@ -558,6 +559,7 @@ impl ReinsConfig {
                         }
                         base_branch = Some(String::from(s));
                     }
+                    "scope" => {} // Validated before loading by scope::select.
                     "levels" => {
                         let Some(lvl_tbl) = value.as_table() else {
                             return Err(String::from(

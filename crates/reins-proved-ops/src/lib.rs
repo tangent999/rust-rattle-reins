@@ -11,11 +11,9 @@
 //!   `reins-proved-ops`, and every call site inside an L3 crate must live inside
 //!   `verus! { ... }` and pass `cargo reins verus` (`--no-cheating`).
 //! - L3 kernel crates keep `unsafe_code = "forbid"` in their own `Cargo.toml`!
-//! - In debug/test/Miri builds (`cfg!(debug_assertions)`), every primitive checks
-//!   its precondition dynamically via `debug_assert!`.
-//! - In `--release` builds, every primitive compiles (`#[inline(always)]`) to raw
-//!   unchecked loads/stores, uninitialized `Vec` spare-capacity writes, and
-//!   `core::hint::assert_unchecked` / `unreachable_unchecked` with zero bounds checks.
+//! - Every public memory precondition is checked in *all* builds. A Verus
+//!   proof alone cannot constrain an ordinary safe Rust caller. LLVM may
+//!   eliminate redundant checks; measure actual code before claiming it does.
 
 #[cfg(verus_only)]
 use vstd::bytes::{spec_u32_from_le_bytes, spec_u64_from_le_bytes};
@@ -160,7 +158,7 @@ pub fn slice_get_unchecked<T>(s: &[T], idx: usize) -> (r: &T)
     ensures
         *r == s@[idx as int],
 {
-    debug_assert!(idx < s.len(), "slice_get_unchecked out of bounds");
+    assert!(idx < s.len(), "slice_get_unchecked out of bounds");
     // SAFETY: Caller proved `idx < s@.len()` under Verus `--no-cheating`.
     unsafe { s.get_unchecked(idx) }
 }
@@ -177,7 +175,7 @@ pub fn slice_set_unchecked<T>(s: &mut [T], idx: usize, val: T)
     ensures
         final(s)@ == old(s)@.update(idx as int, val),
 {
-    debug_assert!(idx < s.len(), "slice_set_unchecked out of bounds");
+    assert!(idx < s.len(), "slice_set_unchecked out of bounds");
     // SAFETY: Caller proved `idx < old(s)@.len()` under Verus `--no-cheating`.
     unsafe {
         *s.get_unchecked_mut(idx) = val;
@@ -196,7 +194,7 @@ pub fn array_get_unchecked<T, const N: usize>(ar: &[T; N], idx: usize) -> (r: &T
     ensures
         *r == ar@[idx as int],
 {
-    debug_assert!(idx < N, "array_get_unchecked out of bounds");
+    assert!(idx < N, "array_get_unchecked out of bounds");
     // SAFETY: Caller proved `idx < N` under Verus `--no-cheating`.
     unsafe { ar.get_unchecked(idx) }
 }
@@ -213,7 +211,7 @@ pub fn array_set_unchecked<T, const N: usize>(ar: &mut [T; N], idx: usize, val: 
     ensures
         final(ar)@ == old(ar)@.update(idx as int, val),
 {
-    debug_assert!(idx < N, "array_set_unchecked out of bounds");
+    assert!(idx < N, "array_set_unchecked out of bounds");
     // SAFETY: Caller proved `idx < N` under Verus `--no-cheating`.
     unsafe {
         *ar.get_unchecked_mut(idx) = val;
@@ -233,7 +231,7 @@ pub fn slice_read_u32_le_unchecked(s: &[u8], offset: usize) -> (val: u32)
     ensures
         val == spec_u32_from_le_bytes(s@.subrange(offset as int, (offset + 4) as int)),
 {
-    debug_assert!(
+    assert!(
         offset.checked_add(4).is_some_and(|end| end <= s.len()),
         "slice_read_u32_le_unchecked out of bounds"
     );
@@ -256,7 +254,7 @@ pub fn slice_read_u64_le_unchecked(s: &[u8], offset: usize) -> (val: u64)
     ensures
         val == spec_u64_from_le_bytes(s@.subrange(offset as int, (offset + 8) as int)),
 {
-    debug_assert!(
+    assert!(
         offset.checked_add(8).is_some_and(|end| end <= s.len()),
         "slice_read_u64_le_unchecked out of bounds"
     );
@@ -278,11 +276,7 @@ pub fn proved_assume(cond: bool)
     requires
         cond,
 {
-    debug_assert!(cond, "proved_assume condition violated");
-    // SAFETY: Caller deductively proved `cond == true` under Verus `--no-cheating`.
-    unsafe {
-        core::hint::assert_unchecked(cond);
-    }
+    assert!(cond, "proved_assume condition violated");
 }
 
 /// Branchless conditional selection (`core::hint::select_unpredictable`,
@@ -298,21 +292,6 @@ pub fn proved_select_unpredictable<T>(cond: bool, true_val: T, false_val: T) -> 
     core::hint::select_unpredictable(cond, true_val, false_val)
 }
 
-/// Proved unreachable control-flow point (`core::hint::unreachable_unchecked`).
-///
-/// Caller MUST prove `false` (a logical contradiction) on the current branch.
-#[verus::trusted]
-#[verifier::external_body]
-#[inline(always)]
-pub fn proved_unreachable<T>() -> (r: T)
-    requires
-        false,
-{
-    debug_assert!(false, "proved_unreachable entered");
-    // SAFETY: Caller deductively proved this branch is unreachable (`requires false`).
-    unsafe { core::hint::unreachable_unchecked() }
-}
-
 /// Proved overflow-free `usize` addition emitting LLVM `add nuw`.
 #[verus::trusted]
 #[verifier::external_body]
@@ -323,7 +302,7 @@ pub fn proved_add(a: usize, b: usize) -> (r: usize)
     ensures
         r == a + b,
 {
-    debug_assert!(a.checked_add(b).is_some(), "proved_add overflow");
+    assert!(a.checked_add(b).is_some(), "proved_add overflow");
     // SAFETY: Caller proved `a + b <= usize::MAX`.
     unsafe { a.unchecked_add(b) }
 }
@@ -338,7 +317,7 @@ pub fn proved_sub(a: usize, b: usize) -> (r: usize)
     ensures
         r == a - b,
 {
-    debug_assert!(b <= a, "proved_sub underflow");
+    assert!(b <= a, "proved_sub underflow");
     // SAFETY: Caller proved `b <= a`.
     unsafe { a.unchecked_sub(b) }
 }
@@ -353,7 +332,7 @@ pub fn proved_usize_to_u8(val: usize) -> (b: u8)
     ensures
         b as nat == val as nat,
 {
-    debug_assert!(val <= 255, "proved_usize_to_u8 value exceeds u8::MAX");
+    assert!(val <= 255, "proved_usize_to_u8 value exceeds u8::MAX");
     let [low, ..] = val.to_le_bytes();
     low
 }
@@ -368,14 +347,9 @@ pub fn proved_u32_to_usize(val: u32) -> (r: usize)
     ensures
         r as nat == val as nat,
 {
-    match usize::try_from(val) {
-        Ok(v) => v,
-        Err(_) => {
-            debug_assert!(false, "proved_u32_to_usize exceeded usize::MAX");
-            // SAFETY: Caller proved `val <= usize::MAX`.
-            unsafe { core::hint::unreachable_unchecked() }
-        }
-    }
+    let converted = usize::try_from(val);
+    assert!(converted.is_ok(), "proved_u32_to_usize exceeded usize::MAX");
+    converted.unwrap_or(usize::MAX)
 }
 
 /// Capacity-tracked output buffer that lowers Verus length/capacity invariants
@@ -483,7 +457,7 @@ impl<T> ProvedBuf<T> {
         ensures
             *r == self@[idx as int],
     {
-        debug_assert!(idx < self.vec.len(), "ProvedBuf::get_unchecked out of bounds");
+        assert!(idx < self.vec.len(), "ProvedBuf::get_unchecked out of bounds");
         // SAFETY: Caller proved `idx < self@.len()`.
         unsafe { self.vec.get_unchecked(idx) }
     }
@@ -501,7 +475,7 @@ impl<T> ProvedBuf<T> {
             final(self).spec_cap() == old(self).spec_cap(),
     {
         let len = self.vec.len();
-        debug_assert!(
+        assert!(
             len < self.vec.capacity(),
             "ProvedBuf::push_unchecked exceeded capacity"
         );
@@ -540,7 +514,7 @@ impl ProvedBuf<u8> {
             final(self).spec_cap() == old(self).spec_cap(),
     {
         let len = self.vec.len();
-        debug_assert!(
+        assert!(
             self.vec.capacity().wrapping_sub(len) >= 2,
             "ProvedBuf::push2_unchecked exceeded capacity"
         );
@@ -568,11 +542,11 @@ impl ProvedBuf<u8> {
             final(self).spec_cap() == old(self).spec_cap(),
     {
         let old_len = self.vec.len();
-        debug_assert!(
+        assert!(
             start.checked_add(len).is_some_and(|end| end <= src.len()),
             "ProvedBuf::extend_from_subslice_unchecked source out of bounds"
         );
-        debug_assert!(
+        assert!(
             self.vec.capacity().wrapping_sub(old_len) >= len,
             "ProvedBuf::extend_from_subslice_unchecked exceeded capacity"
         );
@@ -610,11 +584,11 @@ impl ProvedBuf<u8> {
             final(self).spec_cap() == old(self).spec_cap(),
     {
         let old_len = self.vec.len();
-        debug_assert!(
+        assert!(
             start.checked_add(len).is_some_and(|end| end <= src.len()),
             "ProvedBuf::extend_tag_and_subslice_unchecked source out of bounds"
         );
-        debug_assert!(
+        assert!(
             len.checked_add(1)
                 .is_some_and(|n| self.vec.capacity().wrapping_sub(old_len) >= n),
             "ProvedBuf::extend_tag_and_subslice_unchecked exceeded capacity"
@@ -642,7 +616,7 @@ impl ProvedBuf<u8> {
             final(self).spec_cap() == old(self).spec_cap(),
     {
         let old_len = self.vec.len();
-        debug_assert!(
+        assert!(
             self.vec.capacity().wrapping_sub(old_len) >= count,
             "ProvedBuf::extend_repeat_unchecked exceeded capacity"
         );
@@ -669,11 +643,11 @@ impl ProvedBuf<u8> {
             final(self).spec_cap() == old(self).spec_cap(),
     {
         let old_len = self.vec.len();
-        debug_assert!(
+        assert!(
             start.checked_add(len).is_some_and(|end| end <= old_len),
             "ProvedBuf::extend_from_within_unchecked source range out of bounds or overlapping"
         );
-        debug_assert!(
+        assert!(
             self.vec.capacity().wrapping_sub(old_len) >= len,
             "ProvedBuf::extend_from_within_unchecked exceeded capacity"
         );
@@ -694,6 +668,21 @@ impl ProvedBuf<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_preconditions_also_hold_in_release() {
+        use std::panic::catch_unwind;
+        assert!(catch_unwind(|| slice_get_unchecked(&[1], 2)).is_err());
+        assert!(catch_unwind(|| slice_read_u64_le_unchecked(&[], usize::MAX)).is_err());
+        assert!(catch_unwind(|| proved_add(usize::MAX, 1)).is_err());
+        assert!(catch_unwind(|| proved_sub(0, 1)).is_err());
+        assert!(catch_unwind(|| proved_assume(false)).is_err());
+        assert!(catch_unwind(|| ProvedBuf::<u8>::with_capacity(0).push_unchecked(2)).is_err());
+        assert!(
+            catch_unwind(|| ProvedBuf::<u8>::with_capacity(2).extend_from_within_unchecked(0, 1))
+                .is_err()
+        );
+    }
 
     #[test]
     fn proved_ops_slice_array_vec_and_word_loads() {

@@ -453,6 +453,8 @@ pub(crate) fn run_mutants_gate(
         let mut cmd = cargo_command(&ws.root);
         cmd.args([
             "mutants",
+            "--jobs",
+            "3",
             "--package",
             &member.name,
             "--output",

@@ -4,6 +4,17 @@
 
 **Decision.** For repeated large OBJ exports with enough RAM, test the buffered implementation. For a memory-constrained worker, start with upstream fat LTO. On small inputs the difference can be less than a process launch. Measure synchronization separately when the file must be durable.
 
+## How to check the README numbers
+
+The [README](../README.md#sculta-3d-modeling-and-obj-export) reports a second run of the CLI, assembly and box benchmarks. We matched all six CLI binaries per platform to the recorded SHA-256 digests before timing. The tables below retain the first run. For example, the coefficient of variation for the ten-part export with `sculta-reins` on WSL2 was [93.92% in the first run](data/wsl/ultra_complex.json) and 1.87% in the repeat. The paired code comparison and the 10.15 GiB experiment are separate measurements shared by both pages.
+
+Download the [Windows trials](data/windows/sculta-repeat.csv) or [WSL2 trials](data/wsl/sculta-repeat.csv). Times are in milliseconds. Use the same platform for both sides of each comparison.
+
+- For `whole_assembly`, each row already totals one round. Take the median per build. The coefficient of variation is the sample standard deviation divided by the mean.
+- For `core22` and `horology`, take each case's median and sum those medians. For `stress`, report each case separately. Divide control time by candidate time before rounding.
+- For `box`, compare `box_reference_ms` and `sculta_reins_ms` within each case. Blank columns indicate an inapplicable measurement.
+- The [mesh inventory](data/sculta-meshes.csv) gives full hashes for the 10 large models, 12 watch parts and 7 horology meshes. Each face with *n* vertices counts as *n* − 2 equivalent triangles. The CLI trial files show only hash prefixes.
+
 ## What was compared
 
 One Intel Core Ultra 7 270K Plus, Windows 11 x86-64 GNU Rust 1.100.1 and WSL2 Linux x86-64 GNU Rust 1.101.0. The Sculta harness requests CPU 2. Treat these as local observations. The host was shared during parts of the run. Compare variants within the same row.

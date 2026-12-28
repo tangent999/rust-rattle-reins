@@ -1,19 +1,36 @@
 # 本地验收使用指南
 
-## 用 Cargo 安装 0.3.0
+## 用 Cargo 安装 0.3.1
 
 准备本地 Git 仓库、Rust 1.88 或更高版本、Clippy 和 rustfmt。只用 L0 无需安装 Python、证明工具或配置 GitHub。请在自己的项目目录执行，Reins 源码仓库有指向开发版的 Cargo 别名。
 
 ```sh
-cargo install cargo-reins --version 0.3.0 --locked
+cargo install cargo-reins --version 0.3.1 --locked
 cargo reins --version
 ```
 
 首次接入请看下方“给其他项目接入”。Windows 需要通过 WSL 执行 Kani 等检查时，请在 WSL 内也执行相同的安装命令。Cargo 安装的命令已内嵌辅助脚本和 Agent 模板，无需单独下载 exe、cmd 或源码。L1 以上根据 doctor 的结果准备外部工具。
 
+## 从 0.3.0 升级和使用优化内核
+
+用上面的安装命令升级 CLI。只升级 CLI 不会改变应用的算法。要在目标包使用本次的性能优化，请在目标包目录运行：
+
+```sh
+cargo add reins-verus-kernel@0.3.1
+```
+
+在工作区根目录也可追加 `-p 目标包名`。先审阅 Cargo.toml、Cargo.lock 的依赖变化。保留测试和原有基线，待人批准后再更新锁。
+
+- **批量查找**　用 `VerifiedSortedVec::new` 对已排序数组做一次校验，处理返回的 Option 并复用对象。调用 `batch_lower_bound_zero_check`，得到每条查询的第一个大于等于目标的位置。未找到时返回数组长度。四路交错在一个线程内完成。
+- **压缩**　`encode_zero_check` 用额外 1 KiB 的栈空间过滤不可能匹配的前缀。只适用于 Reins 的 LZ 字节格式。用 `decode_zero_check` 解码时设置输出上限。历史函数名不保证消除全部运行时检查。
+
+[可运行示例](../crates/reins-verus-kernel/README.md) · [测速与兼容性](../docs/performance-0.3.1.md)
+
+消费已编译的库无需本地安装 Verus。内核的证明范围不包括应用调用方。先按真实输入测量端到端成本，包括一次性构造开销，再选择是否采用。
+
 ## 从 0.2.x 升级
 
-1. 在目标项目外运行上述安装命令，确认 `cargo reins --version` 输出 0.3.0。进入原项目执行 `cargo reins doctor`，核对包、等级和工具。
+1. 在目标项目外运行上述安装命令，确认 `cargo reins --version` 输出 0.3.1。进入原项目执行 `cargo reins doctor`，核对包、等级和工具。
 2. 保留已有配置和 Agent 文件，手动对照[新版 Agent 指南](../skills/rust-rattle-reins/references/local-delivery.md)。开发循环改用 `cargo reins check`。旧版 verify 只完成开发检查。
 3. 检查 Cargo.lock、可选的 reins-acceptance.toml 和受保护文件。若使用底层库，升级前移除对 proved_unreachable 的调用并处理不可达分支。按需更新依赖版本，复测 Release 性能。
 4. 确认原有测试和证明入口完整。由人批准基线变更，运行 `cargo reins lock`，对照差异并提交。随后执行完整验收。保留原提交和旧锁以便复查。

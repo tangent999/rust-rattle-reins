@@ -13,7 +13,7 @@ This reference tells AI coding agents and maintainers **how to use `rust-rattle-
 Requires Rust **1.88+** with `clippy` and `rustfmt`. Works natively on Windows, macOS, and Linux (`x86-64` and `ARM64`).
 
 ```sh
-cargo install cargo-reins --version 0.3.0 --locked
+cargo install cargo-reins --version 0.3.1 --locked
 cargo reins --version
 
 # In a local Git project, preview before applying. Skip init when upgrading.
@@ -35,7 +35,7 @@ feedback. A local verify runs the required tools and Release regression.
 
 ### 1.2 Adding Companion Crates to Your Workspace
 
-For contract attributes, run `cargo add reins-contracts@0.3.0` in the target
+For contract attributes, run `cargo add reins-contracts@0.3.1` in the target
 member. This brings in the matching macros by default.
 
 For L3, match vstd to the selected Verus release. Use the optional
@@ -44,7 +44,7 @@ reins-proved-ops dependency only inside a governed L3 kernel.
 ```toml
 [dependencies]
 vstd = "0.0.0-2026-12-20-0236"
-reins-proved-ops = "0.3.0"
+reins-proved-ops = "0.3.1"
 ```
 
 ### 1.3 Command Reference
@@ -197,7 +197,7 @@ also_require_kani = false            # Set true only if an L3 crate must ALSO ru
    [dependencies]
    vstd = "0.0.0-2026-12-20-0236"
    # Optional for L3+ zero-check speed:
-   reins-proved-ops = "0.3.0"
+   reins-proved-ops = "0.3.1"
 
    [lints.rust]
    unsafe_code = "forbid"

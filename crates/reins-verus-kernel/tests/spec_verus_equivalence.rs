@@ -6,7 +6,9 @@
 //! valid round-trips and hostile corrupted streams — while also exercising
 //! every branch for L1 coverage (`cargo-llvm-cov`) and mutation (`cargo-mutants`) gates.
 
-use reins_demo::spec_oracle::{
+pub mod common;
+
+use common::spec_oracle::{
     DEFAULT_MAX_OUTPUT as DEMO_MAX_OUTPUT, DecodeError as DemoDecodeError, decode_oracle,
 };
 use reins_verus_kernel::{
